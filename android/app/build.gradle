@@ -70,12 +70,29 @@ def enableProguardInReleaseBuilds = false
 def jscFlavor = 'org.webkit:android-jsc:+'
 
 android {
+    /*
+    externalNativeBuild {
+        cmake {
+            path "../../cpp/CMakeLists.txt"
+        }
+    }
+    */
+
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.gradeaiapp"
     defaultConfig {
+        /*
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17"
+                arguments "-DOpenCV_DIR=../../vendor/opencv-android/sdk/native/jni"
+            }
+        }
+        */
+
         applicationId "com.gradeaiapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion

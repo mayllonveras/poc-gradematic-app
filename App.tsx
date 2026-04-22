@@ -1,118 +1,293 @@
-/**
- * Sample React Native App
- * https://github.com/facebook/react-native
- *
- * @format
- */
+import React, { useState, useEffect, useMemo } from 'react';
+import { StyleSheet, Text, View, Linking, TouchableOpacity, SafeAreaView, ScrollView } from 'react-native';
+import { Camera, useCameraDevice, useFrameProcessor, VisionCameraProxy } from 'react-native-vision-camera';
+import { Worklets } from 'react-native-worklets-core';
 
-import React from 'react';
-import type {PropsWithChildren} from 'react';
-import {
-  SafeAreaView,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  useColorScheme,
-  View,
-} from 'react-native';
+interface GradeAiResult {
+  detected: boolean;
+  answers: { [questionNumber: string]: string };
+}
 
-import {
-  Colors,
-  DebugInstructions,
-  Header,
-  LearnMoreLinks,
-  ReloadInstructions,
-} from 'react-native/Libraries/NewAppScreen';
+export default function ExampleApp() {
+  const [isScanning, setIsScanning] = useState(false);
+  const [hasPermission, setHasPermission] = useState(false);
+  const [results, setResults] = useState<GradeAiResult | null>(null);
+  const device = useCameraDevice('back');
 
-type SectionProps = PropsWithChildren<{
-  title: string;
-}>;
+  const plugin = useMemo(() => VisionCameraProxy.initFrameProcessorPlugin('gradeAi', {}), []);
 
-function Section({children, title}: SectionProps): React.JSX.Element {
-  const isDarkMode = useColorScheme() === 'dark';
+  // Função para atualizar o estado na thread do JS vindo da thread da Camera
+  const updateResults = Worklets.createRunOnJS((data: GradeAiResult) => {
+    setResults(data);
+  });
+
+  useEffect(() => {
+    (async () => {
+      const status = await Camera.getCameraPermissionStatus();
+      setHasPermission(status === 'granted');
+    })();
+  }, []);
+
+  const requestPermission = async () => {
+    const status = await Camera.requestCameraPermission();
+    setHasPermission(status === 'granted');
+    if (status === 'granted') {
+      setIsScanning(true);
+    } else {
+      Linking.openSettings();
+    }
+  };
+
+  const frameProcessor = useFrameProcessor((frame) => {
+    'worklet';
+    try {
+      if (plugin == null) return;
+      const result = plugin.call(frame) as unknown as GradeAiResult;
+      if (result && result.detected) {
+        updateResults(result);
+      }
+    } catch (e) {
+      console.error('Frame Processor Error:', e);
+    }
+  }, [plugin, updateResults]);
+
+  if (!isScanning) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.homeContent}>
+          <Text style={styles.title}>GradeAi</Text>
+          <Text style={styles.subtitle}>Escaner de Gabaritos Inteligente</Text>
+          
+          <TouchableOpacity 
+            style={styles.scanButton}
+            onPress={() => hasPermission ? setIsScanning(true) : requestPermission()}
+          >
+            <Text style={styles.scanButtonText}>Escanear gabarito</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!hasPermission) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.permissionText}>A permissão da câmera é necessária.</Text>
+        <TouchableOpacity onPress={() => Linking.openSettings()}>
+          <Text style={styles.linkText}>Abrir Configurações</Text>
+        </TouchableOpacity>
+        <TouchableOpacity 
+          style={styles.backButton}
+          onPress={() => setIsScanning(false)}
+        >
+          <Text style={styles.backButtonText}>Voltar</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (device == null) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.errorText}>Nenhuma câmera encontrada</Text>
+        <TouchableOpacity 
+          style={styles.backButton}
+          onPress={() => setIsScanning(false)}
+        >
+          <Text style={styles.backButtonText}>Voltar</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.sectionContainer}>
-      <Text
-        style={[
-          styles.sectionTitle,
-          {
-            color: isDarkMode ? Colors.white : Colors.black,
-          },
-        ]}>
-        {title}
-      </Text>
-      <Text
-        style={[
-          styles.sectionDescription,
-          {
-            color: isDarkMode ? Colors.light : Colors.dark,
-          },
-        ]}>
-        {children}
-      </Text>
+    <View style={styles.container}>
+      <Camera
+        style={StyleSheet.absoluteFill}
+        device={device}
+        isActive={true}
+        frameProcessor={frameProcessor}
+      />
+      
+      <TouchableOpacity 
+        style={styles.closeButton}
+        onPress={() => {
+          setResults(null);
+          setIsScanning(false);
+        }}
+      >
+        <Text style={styles.closeButtonText}>X</Text>
+      </TouchableOpacity>
+
+      {results ? (
+        <View style={styles.resultsOverlay}>
+          <Text style={styles.resultsTitle}>Gabarito Detectado!</Text>
+          <ScrollView style={styles.resultsScroll}>
+            {Object.entries(results.answers).map(([q, a]) => (
+              <View key={q} style={styles.answerRow}>
+                <Text style={styles.questionText}>Questão {q}:</Text>
+                <Text style={styles.answerText}>{a}</Text>
+              </View>
+            ))}
+          </ScrollView>
+          <TouchableOpacity 
+            style={styles.clearButton}
+            onPress={() => setResults(null)}
+          >
+            <Text style={styles.clearButtonText}>Limpar</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View style={styles.overlay}>
+          <Text style={styles.overlayText}>Aponte para o gabarito</Text>
+        </View>
+      )}
     </View>
   );
 }
 
-function App(): React.JSX.Element {
-  const isDarkMode = useColorScheme() === 'dark';
-
-  const backgroundStyle = {
-    backgroundColor: isDarkMode ? Colors.darker : Colors.lighter,
-  };
-
-  return (
-    <SafeAreaView style={backgroundStyle}>
-      <StatusBar
-        barStyle={isDarkMode ? 'light-content' : 'dark-content'}
-        backgroundColor={backgroundStyle.backgroundColor}
-      />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        style={backgroundStyle}>
-        <Header />
-        <View
-          style={{
-            backgroundColor: isDarkMode ? Colors.black : Colors.white,
-          }}>
-          <Section title="Step One">
-            Edit <Text style={styles.highlight}>App.tsx</Text> to change this
-            screen and then come back to see your edits.
-          </Section>
-          <Section title="See Your Changes">
-            <ReloadInstructions />
-          </Section>
-          <Section title="Debug">
-            <DebugInstructions />
-          </Section>
-          <Section title="Learn More">
-            Read the docs to discover what to do next:
-          </Section>
-          <LearnMoreLinks />
-        </View>
-      </ScrollView>
-    </SafeAreaView>
-  );
-}
-
 const styles = StyleSheet.create({
-  sectionContainer: {
-    marginTop: 32,
-    paddingHorizontal: 24,
+  container: {
+    flex: 1,
+    backgroundColor: '#f5f5f7',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  sectionTitle: {
-    fontSize: 24,
+  homeContent: {
+    alignItems: 'center',
+    padding: 20,
+  },
+  title: {
+    fontSize: 48,
+    fontWeight: 'bold',
+    color: '#1d1d1f',
+    marginBottom: 10,
+  },
+  subtitle: {
+    fontSize: 18,
+    color: '#86868b',
+    marginBottom: 60,
+    textAlign: 'center',
+  },
+  scanButton: {
+    backgroundColor: '#0071e3',
+    paddingVertical: 16,
+    paddingHorizontal: 32,
+    borderRadius: 25,
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+  },
+  scanButtonText: {
+    color: '#fff',
+    fontSize: 20,
     fontWeight: '600',
   },
-  sectionDescription: {
-    marginTop: 8,
+  permissionText: {
     fontSize: 18,
-    fontWeight: '400',
+    textAlign: 'center',
+    marginBottom: 20,
+    paddingHorizontal: 40,
   },
-  highlight: {
-    fontWeight: '700',
+  linkText: {
+    color: '#0071e3',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  errorText: {
+    color: '#ff3b30',
+    fontSize: 18,
+    marginBottom: 20,
+  },
+  backButton: {
+    marginTop: 40,
+    padding: 10,
+  },
+  backButtonText: {
+    color: '#86868b',
+    fontSize: 16,
+  },
+  closeButton: {
+    position: 'absolute',
+    top: 50,
+    left: 20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  closeButtonText: {
+    color: 'white',
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  overlay: {
+    position: 'absolute',
+    bottom: 50,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: 20,
+  },
+  overlayText: {
+    color: 'white',
+    fontSize: 16,
+  },
+  resultsOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'white',
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    padding: 20,
+    maxHeight: '50%',
+    elevation: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+  },
+  resultsTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 15,
+    color: '#1d1d1f',
+    textAlign: 'center',
+  },
+  resultsScroll: {
+    marginBottom: 15,
+  },
+  answerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f5f5f7',
+  },
+  questionText: {
+    fontSize: 16,
+    color: '#1d1d1f',
+  },
+  answerText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#0071e3',
+  },
+  clearButton: {
+    backgroundColor: '#f5f5f7',
+    padding: 12,
+    borderRadius: 15,
+    alignItems: 'center',
+  },
+  clearButtonText: {
+    color: '#0071e3',
+    fontWeight: '600',
   },
 });
-
-export default App;
