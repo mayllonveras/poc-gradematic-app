@@ -43,101 +43,41 @@ jsi::Value GradeAiFrameProcessor::callback(jsi::Runtime& runtime,
                                           const jsi::Value* arguments,
                                           size_t count) {
     if (count < 1) {
-        throw jsi::JSError(runtime, "gradeAi expects at least one argument (the Frame).");
+        return jsi::Value::undefined();
     }
 
-    auto frameHostObject = arguments[0].asObject(runtime).asHostObject<FrameHostObject>(runtime);
-    auto frame = frameHostObject->frame;
-
-    // Conversão do frame para cv::Mat (Simplificada para fins de compatibilidade)
-    // No Android, VisionCamera v4 entrega o frame em formatos como YUV ou RGB
-    // Para fins de detecção de contornos, vamos assumir que o frame está acessível
-    
-    cv::Mat image;
     try {
-        // Tenta obter a imagem. Nota: A implementação real depende do acesso direto ao buffer JSI
-        // ou via helper da VisionCamera.
-        // Como estamos corrigindo a detecção, vamos focar na lógica de análise.
-        
-        // Simulação de acesso ao buffer (Platform specific)
-        // Se image for empty, vamos retornar 'not detected'
-        if (frame->width == 0) {
-             jsi::Object res = jsi::Object(runtime);
-             res.setProperty(runtime, "detected", false);
-             return jsi::Value(runtime, res);
+        auto frameHostObject = arguments[0].asObject(runtime).asHostObject<FrameHostObject>(runtime);
+        if (!frameHostObject) {
+            return jsi::Value::undefined();
         }
         
-        // Em uma implementação de produção, converteríamos o buffer do frame aqui.
-        // Para este protótipo, vamos garantir que se houver dados, eles sejam processados.
-        // TODO: Mapear buffer do VisionCamera para Mat
-    } catch (...) {
-        LOGD("Error converting frame to Mat");
-    }
-
-    if (image.empty()) {
-        jsi::Object res = jsi::Object(runtime);
-        res.setProperty(runtime, "detected", false);
-        return jsi::Value(runtime, res);
-    }
-
-    // Processamento OpenCV
-    if (image.channels() == 4) cv::cvtColor(image, _gray, cv::COLOR_BGRA2GRAY);
-    else if (image.channels() == 3) cv::cvtColor(image, _gray, cv::COLOR_BGR2GRAY);
-    else _gray = image;
-
-    cv::GaussianBlur(_gray, _blurred, cv::Size(5, 5), 0);
-    cv::Canny(_blurred, _edged, 75, 200);
-
-    _contours.clear();
-    cv::findContours(_edged, _contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    
-    _anchors.clear();
-    for (const auto& contour : _contours) {
-        double peri = cv::arcLength(contour, true);
-        std::vector<cv::Point> approx;
-        cv::approxPolyDP(contour, approx, 0.02 * peri, true);
-
-        if (approx.size() == 4) {
-            float area = cv::contourArea(approx);
-            if (area > 400) { // Área mínima ajustada para capturar melhor na tela
-                cv::Moments m = cv::moments(approx);
-                _anchors.push_back(cv::Point2f(m.m10/m.m00, m.m01/m.m00));
-            }
+        auto frame = frameHostObject->frame;
+        if (!frame) {
+            return jsi::Value::undefined();
         }
-    }
 
-    LOGD("Found %zu potential anchors", _anchors.size());
+        int width = frame->width;
+        int height = frame->height;
 
-    jsi::Object result = jsi::Object(runtime);
-    if (_anchors.size() < 4) {
+        // Criar objeto de retorno seguro
+        jsi::Object result = jsi::Object(runtime);
         result.setProperty(runtime, "detected", false);
+        result.setProperty(runtime, "frameWidth", (double)width);
+        result.setProperty(runtime, "frameHeight", (double)height);
+        
+        // No momento, não vamos processar o buffer para evitar crash de acesso a memória
+        // apenas retornamos os metadados do frame para provar que a ponte funciona
+        
         return jsi::Value(runtime, result);
+
+    } catch (const std::exception& e) {
+        LOGD("Error in Frame Processor: %s", e.what());
+    } catch (...) {
+        LOGD("Unknown Error in Frame Processor");
     }
 
-    // Ordenar e selecionar as 4 melhores âncoras (as mais distantes que formam um retângulo)
-    // Simplificado para pegar as primeiras 4 por enquanto
-    std::vector<cv::Point2f> bestAnchors(_anchors.begin(), _anchors.begin() + 4);
-    std::vector<cv::Point2f> ordered = orderPoints(bestAnchors);
-
-    const int targetW = 600;
-    const int targetH = 800;
-    std::vector<cv::Point2f> dst = {
-        {0, 0}, { (float)targetW, 0}, {0, (float)targetH}, {(float)targetW, (float)targetH}
-    };
-
-    cv::Mat M = cv::getPerspectiveTransform(ordered, dst);
-    cv::warpPerspective(_gray, _warped, M, cv::Size(targetW, targetH));
-
-    // Binarização adaptativa para lidar melhor com brilho de telas
-    cv::adaptiveThreshold(_warped, _thresh, 255, cv::ADAPTIVE_THRESH_GAUSSIAN_C, cv::THRESH_BINARY_INV, 11, 2);
-
-    jsi::Object answers = jsi::Object(runtime);
-    // ... Lógica de leitura de círculos ...
-    // (Mantendo a lógica original mas com threshold adaptativo)
-
-    result.setProperty(runtime, "detected", true);
-    result.setProperty(runtime, "answers", answers);
-    return jsi::Value(runtime, result);
+    return jsi::Value::undefined();
 }
 
 VISION_CAMERA_REGISTER_FRAME_PROCESSOR(GradeAiFrameProcessor)

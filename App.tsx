@@ -1,24 +1,55 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { StyleSheet, Text, View, Linking, TouchableOpacity, SafeAreaView, ScrollView } from 'react-native';
-import { Camera, useCameraDevice, useFrameProcessor, VisionCameraProxy } from 'react-native-vision-camera';
+import { StyleSheet, Text, View, Linking, TouchableOpacity, SafeAreaView, ScrollView, useWindowDimensions } from 'react-native';
+import { Camera, useCameraDevice, useFrameProcessor, VisionCameraProxy, runAtTargetFps } from 'react-native-vision-camera';
 import { Worklets } from 'react-native-worklets-core';
+
+interface Point {
+  x: number;
+  y: number;
+}
 
 interface GradeAiResult {
   detected: boolean;
   answers: { [questionNumber: string]: string };
+  anchors?: Point[];
+  frameWidth?: number;
+  frameHeight?: number;
 }
 
 export default function ExampleApp() {
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [isScanning, setIsScanning] = useState(false);
   const [hasPermission, setHasPermission] = useState(false);
+  const [torch, setTorch] = useState<'off' | 'on'>('off');
   const [results, setResults] = useState<GradeAiResult | null>(null);
+  const [liveAnchors, setLiveAnchors] = useState<Point[]>([]);
+  const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
+  
   const device = useCameraDevice('back');
 
   const plugin = useMemo(() => VisionCameraProxy.initFrameProcessorPlugin('gradeAi', {}), []);
 
-  // Função para atualizar o estado na thread do JS vindo da thread da Camera
-  const updateResults = Worklets.createRunOnJS((data: GradeAiResult) => {
-    setResults(data);
+  const updateResults = Worklets.createRunOnJS((data: any) => {
+    console.log('JS Received Data:', JSON.stringify(data));
+    if (!data) return;
+
+    if (data.detected) {
+      setResults(data);
+    }
+    
+    if (data.anchors && data.anchors.length > 0) {
+      const points: Point[] = [];
+      for (let i = 0; i < data.anchors.length; i += 2) {
+        points.push({ x: data.anchors[i], y: data.anchors[i+1] });
+      }
+      setLiveAnchors(points);
+    } else {
+      setLiveAnchors([]);
+    }
+
+    if (data.frameWidth && data.frameHeight) {
+      setFrameSize({ width: data.frameWidth, height: data.frameHeight });
+    }
   });
 
   useEffect(() => {
@@ -40,16 +71,33 @@ export default function ExampleApp() {
 
   const frameProcessor = useFrameProcessor((frame) => {
     'worklet';
-    try {
-      if (plugin == null) return;
-      const result = plugin.call(frame) as unknown as GradeAiResult;
-      if (result && result.detected) {
+    runAtTargetFps(10, () => {
+      'worklet';
+      try {
+        if (plugin == null) return;
+        const result = plugin.call(frame) as unknown as GradeAiResult;
         updateResults(result);
+      } catch (e: any) {
+        console.error('Frame Processor Error:', e.toString());
       }
-    } catch (e) {
-      console.error('Frame Processor Error:', e);
-    }
+    });
   }, [plugin, updateResults]);
+
+  // Função para escalar as coordenadas da imagem para a tela
+  const getScaledPoint = (point: Point) => {
+    // Nota: No Android, o frame da câmera costuma vir invertido (landscape vs portrait)
+    // Se o frameWidth > frameHeight, invertemos na conta
+    const isLandscape = frameSize.width > frameSize.height;
+    
+    const scaleX = screenWidth / (isLandscape ? frameSize.height : frameSize.width);
+    const scaleY = screenHeight / (isLandscape ? frameSize.width : frameSize.height);
+
+    // Ajuste fino dependendo da rotação do sensor
+    return {
+      x: point.y * scaleX, 
+      y: point.x * scaleY
+    };
+  };
 
   if (!isScanning) {
     return (
@@ -107,23 +155,46 @@ export default function ExampleApp() {
         device={device}
         isActive={true}
         frameProcessor={frameProcessor}
+        torch={torch}
       />
       
+      {/* Visualização das âncoras (pontos verdes) */}
+      {liveAnchors.map((anchor, index) => {
+        const scaled = getScaledPoint(anchor);
+        return (
+          <View 
+            key={index}
+            style={[
+              styles.anchorMarker,
+              { left: scaled.x, top: scaled.y }
+            ]}
+          />
+        );
+      })}
+
       <TouchableOpacity 
         style={styles.closeButton}
         onPress={() => {
           setResults(null);
           setIsScanning(false);
+          setTorch('off');
         }}
       >
         <Text style={styles.closeButtonText}>X</Text>
       </TouchableOpacity>
 
-      {results ? (
+      <TouchableOpacity 
+        style={styles.torchButton}
+        onPress={() => setTorch(t => t === 'off' ? 'on' : 'off')}
+      >
+        <Text style={styles.torchButtonText}>{torch === 'off' ? '🔦' : '💡'}</Text>
+      </TouchableOpacity>
+
+      {results && results.detected ? (
         <View style={styles.resultsOverlay}>
           <Text style={styles.resultsTitle}>Gabarito Detectado!</Text>
           <ScrollView style={styles.resultsScroll}>
-            {Object.entries(results.answers).map(([q, a]) => (
+            {results.answers && Object.entries(results.answers).map(([q, a]) => (
               <View key={q} style={styles.answerRow}>
                 <Text style={styles.questionText}>Questão {q}:</Text>
                 <Text style={styles.answerText}>{a}</Text>
@@ -289,5 +360,30 @@ const styles = StyleSheet.create({
   clearButtonText: {
     color: '#0071e3',
     fontWeight: '600',
+  },
+  anchorMarker: {
+    position: 'absolute',
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#34c759',
+    borderWidth: 2,
+    borderColor: 'white',
+    zIndex: 20,
+  },
+  torchButton: {
+    position: 'absolute',
+    top: 50,
+    right: 20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  torchButtonText: {
+    fontSize: 20,
   },
 });
