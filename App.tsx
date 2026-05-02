@@ -25,12 +25,14 @@ export default function ExampleApp() {
   const [liveAnchors, setLiveAnchors] = useState<Point[]>([]);
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
   
+  // Ref para manter a persistência dos pontos sem causar re-render infinito
+  const anchorsTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+
   const device = useCameraDevice('back');
 
   const plugin = useMemo(() => VisionCameraProxy.initFrameProcessorPlugin('gradeAi', {}), []);
 
   const updateResults = Worklets.createRunOnJS((data: any) => {
-    console.log('JS Received Data:', JSON.stringify(data));
     if (!data) return;
 
     if (data.detected) {
@@ -43,8 +45,14 @@ export default function ExampleApp() {
         points.push({ x: data.anchors[i], y: data.anchors[i+1] });
       }
       setLiveAnchors(points);
-    } else {
-      setLiveAnchors([]);
+
+      // Persistência: Se encontrou pontos, limpa o timer de sumir
+      if (anchorsTimeoutRef.current) clearTimeout(anchorsTimeoutRef.current);
+      
+      // Define um timer para sumir com as bolinhas só depois de 800ms sem detecção
+      anchorsTimeoutRef.current = setTimeout(() => {
+        setLiveAnchors([]);
+      }, 800);
     }
 
     if (data.frameWidth && data.frameHeight) {
@@ -89,13 +97,15 @@ export default function ExampleApp() {
     // Se o frameWidth > frameHeight, invertemos na conta
     const isLandscape = frameSize.width > frameSize.height;
     
+    // Calcula as proporções reais
     const scaleX = screenWidth / (isLandscape ? frameSize.height : frameSize.width);
     const scaleY = screenHeight / (isLandscape ? frameSize.width : frameSize.height);
 
-    // Ajuste fino dependendo da rotação do sensor
+    // Ajuste de rotação para Android (Portrait)
+    // Inverte o X do sensor (frameWidth - point.x) se as bolinhas estiverem espelhadas
     return {
       x: point.y * scaleX, 
-      y: point.x * scaleY
+      y: (isLandscape ? (frameSize.width - point.x) : point.x) * scaleY
     };
   };
 
