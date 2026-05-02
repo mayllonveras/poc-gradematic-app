@@ -26,6 +26,7 @@ export default function ExampleApp() {
   const [liveAnchors, setLiveAnchors] = useState<Point[]>([]);
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
   const [debugImage, setDebugImage] = useState<string | null>(null);
+  const [topMarkersFound, setTopMarkersFound] = useState(false);
   
   // Ref para manter a persistência dos pontos sem causar re-render infinito
   const anchorsTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
@@ -38,29 +39,50 @@ export default function ExampleApp() {
   const updateResults = Worklets.createRunOnJS((data: any) => {
     if (!data) return;
 
-    // Atualiza resultados (mesmo que detected seja false, para limpar a UI se necessário)
     setResults(data);
 
-    // Lógica de congelamento da imagem de debug por 1 segundo
-    const now = Date.now();
-    if (data.debugImageBase64 && (now - lastDebugUpdateRef.current > 1000)) {
+    if (data.debugImageBase64) {
       setDebugImage(`data:image/jpeg;base64,${data.debugImageBase64}`);
-      lastDebugUpdateRef.current = now;
     }
     
     if (data.anchors && data.anchors.length > 0) {
       const points: Point[] = [];
-      for (let i = 0; i < data.anchors.length; i += 2) {
-        points.push({ x: data.anchors[i], y: data.anchors[i+1] });
-      }
-      setLiveAnchors(points);
+      let foundLeft = false;
+      let foundRight = false;
 
-      // Persistência: Se encontrou pontos, limpa o timer de sumir
-      if (anchorsTimeoutRef.current) clearTimeout(anchorsTimeoutRef.current);
+      // Definição das áreas das guias na tela (Ajustado para bordas: 5% a 95%)
+      const guideTop = screenHeight * 0.15;
+      const guideBottom = screenHeight * 0.25; 
       
-      // Define um timer para sumir com as bolinhas só depois de 800ms sem detecção
+      // Guia Esquerda (5% a 25% da tela)
+      const guideLeftX_Start = screenWidth * 0.05; 
+      const guideLeftX_End = screenWidth * 0.25;
+      
+      // Guia Direita (75% a 95% da tela)
+      const guideRightX_Start = screenWidth * 0.75;
+      const guideRightX_End = screenWidth * 0.95;
+
+      for (let i = 0; i < data.anchors.length; i += 2) {
+        const p = { x: data.anchors[i], y: data.anchors[i+1] };
+        const scaled = getScaledPoint(p);
+
+        const inLeftGuide = (scaled.x >= guideLeftX_Start && scaled.x <= guideLeftX_End && scaled.y >= guideTop && scaled.y <= guideBottom);
+        const inRightGuide = (scaled.x >= guideRightX_Start && scaled.x <= guideRightX_End && scaled.y >= guideTop && scaled.y <= guideBottom);
+
+        if (inLeftGuide || inRightGuide) {
+          points.push(p);
+          if (inLeftGuide) foundLeft = true;
+          if (inRightGuide) foundRight = true;
+        }
+      }
+
+      setLiveAnchors(points);
+      setTopMarkersFound(foundLeft && foundRight);
+
+      if (anchorsTimeoutRef.current) clearTimeout(anchorsTimeoutRef.current);
       anchorsTimeoutRef.current = setTimeout(() => {
         setLiveAnchors([]);
+        setTopMarkersFound(false);
       }, 800);
     }
   });
@@ -187,6 +209,22 @@ export default function ExampleApp() {
           />
         );
       })}
+
+      {/* Guias visuais para alinhar os marcadores superiores */}
+      <View style={styles.guideContainer}>
+        <View style={styles.guideBox} />
+        <View style={styles.guideBox} />
+      </View>
+      <Text style={styles.guideInstruction}>
+        Alinhe os marcadores do topo nos quadrados
+      </Text>
+
+      {/* Mensagem de sucesso quando o topo estiver alinhado */}
+      {topMarkersFound && (
+        <View style={styles.successBadge}>
+          <Text style={styles.successBadgeText}>Marcadores superiores encontrados!</Text>
+        </View>
+      )}
 
       <TouchableOpacity 
         style={styles.closeButton}
@@ -412,7 +450,7 @@ const styles = StyleSheet.create({
   },
   debugContainer: {
     position: 'absolute',
-    top: 100,
+    bottom: 50,
     right: 20,
     width: 160,
     height: 140,
@@ -420,6 +458,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 5,
     alignItems: 'center',
+    zIndex: 100,
   },
   debugTitle: {
     color: 'white',
@@ -431,5 +470,49 @@ const styles = StyleSheet.create({
     height: 112,
     backgroundColor: 'black',
     borderRadius: 5,
+  },
+  guideContainer: {
+    position: 'absolute',
+    top: '15%',
+    flexDirection: 'row',
+    width: '90%',
+    justifyContent: 'space-between',
+    zIndex: 5,
+  },
+  guideBox: {
+    width: 60,
+    height: 60,
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.5)',
+    borderStyle: 'dashed',
+    borderRadius: 8,
+  },
+  guideInstruction: {
+    position: 'absolute',
+    top: '25%',
+    color: 'white',
+    fontSize: 14,
+    fontWeight: '500',
+    textAlign: 'center',
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    paddingHorizontal: 15,
+    paddingVertical: 5,
+    borderRadius: 15,
+    zIndex: 5,
+  },
+  successBadge: {
+    position: 'absolute',
+    top: '35%',
+    backgroundColor: '#34c759',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 20,
+    zIndex: 10,
+    elevation: 5,
+  },
+  successBadgeText: {
+    color: 'white',
+    fontWeight: 'bold',
+    fontSize: 16,
   },
 });

@@ -81,13 +81,14 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             if (anchorCoords.size() >= 40) break;
         }
 
-        // Encode para JPEG a cada 2 segundos
+        // Encode para JPEG (A cada 2 segundos para não travar, mesmo sem marcadores)
         static long long lastImageTime = 0;
         auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         
         std::vector<uchar> jpgBuf;
         if (now_ms - lastImageTime > 2000) {
             cv::Mat rotatedDebug, tinyDebug;
+            // Rotaciona e diminui muito o tamanho para fluidez total
             cv::rotate(debugMat, rotatedDebug, cv::ROTATE_90_CLOCKWISE);
             cv::resize(rotatedDebug, tinyDebug, cv::Size(), 0.5, 0.5, cv::INTER_NEAREST);
             
