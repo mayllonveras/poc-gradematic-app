@@ -50,30 +50,26 @@ export default function ExampleApp() {
       let foundLeft = false;
       let foundRight = false;
 
-      // Definição das áreas das guias na tela (Ajustado para bordas: 5% a 95%)
-      const guideTop = screenHeight * 0.15;
+      // Áreas das guias (Apenas para detecção lógica do topo)
+      const guideTop = screenHeight * 0.05;
       const guideBottom = screenHeight * 0.25; 
-      
-      // Guia Esquerda (5% a 25% da tela)
       const guideLeftX_Start = screenWidth * 0.05; 
-      const guideLeftX_End = screenWidth * 0.25;
-      
-      // Guia Direita (75% a 95% da tela)
-      const guideRightX_Start = screenWidth * 0.75;
+      const guideLeftX_End = screenWidth * 0.35;
+      const guideRightX_Start = screenWidth * 0.65;
       const guideRightX_End = screenWidth * 0.95;
 
       for (let i = 0; i < data.anchors.length; i += 2) {
         const p = { x: data.anchors[i], y: data.anchors[i+1] };
         const scaled = getScaledPoint(p);
 
+        // Debug: Sempre adiciona o ponto para vermos onde ele cai na tela
+        points.push(p);
+
         const inLeftGuide = (scaled.x >= guideLeftX_Start && scaled.x <= guideLeftX_End && scaled.y >= guideTop && scaled.y <= guideBottom);
         const inRightGuide = (scaled.x >= guideRightX_Start && scaled.x <= guideRightX_End && scaled.y >= guideTop && scaled.y <= guideBottom);
 
-        if (inLeftGuide || inRightGuide) {
-          points.push(p);
-          if (inLeftGuide) foundLeft = true;
-          if (inRightGuide) foundRight = true;
-        }
+        if (inLeftGuide) foundLeft = true;
+        if (inRightGuide) foundRight = true;
       }
 
       setLiveAnchors(points);
@@ -120,20 +116,25 @@ export default function ExampleApp() {
 
   // Função para escalar as coordenadas da imagem para a tela
   const getScaledPoint = (point: Point) => {
-    // Se a imagem no OpenCV está 90 graus rotacionada anti-horário:
-    // O FrameWidth (ex: 640) vira a Altura da tela
-    // O FrameHeight (ex: 480) vira a Largura da tela
-    
-    const scaleX = screenWidth / frameSize.height;
-    const scaleY = screenHeight / frameSize.width;
+    // Matemática de 'Aspect Fill' (Cover):
+    // A câmera preenche a tela inteira, o que significa que ela corta as bordas
+    // se o aspect ratio for diferente.
 
-    // Rotação 90 graus Anti-Horário -> Portrait:
-    // x_tela = y_imagem
-    // y_tela = (largura_imagem - x_imagem)
-    
+    // 1. Calcula as escalas para os dois eixos
+    const scaleWidth = screenWidth / frameSize.height;
+    const scaleHeight = screenHeight / frameSize.width;
+
+    // 2. Escolhe a maior escala (é o que o 'cover' faz)
+    const scale = Math.max(scaleWidth, scaleHeight);
+
+    // 3. Calcula o deslocamento (offset) causado pelo corte das bordas
+    const offsetX = (frameSize.height * scale - screenWidth) / 2;
+    const offsetY = (frameSize.width * scale - screenHeight) / 2;
+
+    // 4. Aplica a rotação de 90 deg e subtrai o offset do corte
     return {
-      x: point.y * scaleX, 
-      y: (frameSize.width - point.x) * scaleY
+      x: point.y * scale - offsetX, 
+      y: (frameSize.width - point.x) * scale - offsetY
     };
   };
 
@@ -246,8 +247,12 @@ export default function ExampleApp() {
 
       {debugImage && (
         <View style={styles.debugContainer}>
-          <Text style={styles.debugTitle}>Visão OpenCV (Threshold)</Text>
-          <Image source={{ uri: debugImage }} style={styles.debugImage} />
+          <Text style={styles.debugTitle}>Visão OpenCV</Text>
+          <Image 
+            source={{ uri: debugImage }} 
+            style={styles.debugImage} 
+            resizeMode="contain"
+          />
         </View>
       )}
 
@@ -452,8 +457,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 50,
     right: 20,
-    width: 160,
-    height: 140,
+    width: 130,
+    height: 180,
     backgroundColor: 'rgba(0,0,0,0.7)',
     borderRadius: 10,
     padding: 5,
@@ -466,14 +471,14 @@ const styles = StyleSheet.create({
     marginBottom: 5,
   },
   debugImage: {
-    width: 150,
-    height: 112,
+    width: 120,
+    height: 160,
     backgroundColor: 'black',
     borderRadius: 5,
   },
   guideContainer: {
     position: 'absolute',
-    top: '15%',
+    top: '5%',
     flexDirection: 'row',
     width: '90%',
     justifyContent: 'space-between',
@@ -489,7 +494,7 @@ const styles = StyleSheet.create({
   },
   guideInstruction: {
     position: 'absolute',
-    top: '25%',
+    top: '15%',
     color: 'white',
     fontSize: 14,
     fontWeight: '500',

@@ -3,6 +3,7 @@
 #include <opencv2/opencv.hpp>
 #include <vector>
 #include <chrono>
+#include <algorithm>
 
 #define TAG "GradeAiJNI"
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, TAG, __VA_ARGS__)
@@ -28,26 +29,20 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         cv::Mat gray(height, width, CV_8UC1, bufferAddr, (size_t)rowStride);
         
         cv::Mat small;
-        float scale = 0.75f; // Detalhes melhores para distância
+        float scale = 0.75f; 
         cv::resize(gray, small, cv::Size(), scale, scale, cv::INTER_LINEAR);
 
         cv::Mat blurred, thresh;
         cv::GaussianBlur(small, blurred, cv::Size(3, 3), 0);
-        
-        // Threshold adaptativo sensível
         cv::adaptiveThreshold(blurred, thresh, 255, cv::ADAPTIVE_THRESH_GAUSSIAN_C, cv::THRESH_BINARY_INV, 11, 3);
 
         std::vector<std::vector<cv::Point>> contours;
         cv::findContours(thresh, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
 
-        // Imagem para visualização de contornos em BGR
         cv::Mat debugMat = cv::Mat::zeros(thresh.size(), CV_8UC3);
-        // Desenha todos os contornos em cinza
-        cv::drawContours(debugMat, contours, -1, cv::Scalar(100, 100, 100), 2); 
         
-        std::vector<double> anchorCoords;
-        // Área mínima ligeiramente maior para ignorar bolinhas (0.02%)
-        double minArea = (small.cols * small.rows) * 0.0002; 
+        std::vector<cv::Point> candidates;
+        double minArea = (small.cols * small.rows) * 0.0001; 
 
         for (const auto& contour : contours) {
             double area = cv::contourArea(contour);
@@ -57,43 +52,77 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             std::vector<cv::Point> approx;
             cv::approxPolyDP(contour, approx, 0.03 * peri, true);
             
-            // Restrito a formas de 4 a 6 lados para ignorar círculos
-            if (approx.size() >= 4 && approx.size() <= 6) {
-                cv::Rect boundingRect = cv::boundingRect(approx);
-                double aspectRatio = (double)boundingRect.width / boundingRect.height;
+            if (approx.size() >= 4 && approx.size() <= 8) {
+                cv::Rect bRect = cv::boundingRect(approx);
+                double aspectRatio = (double)bRect.width / bRect.height;
                 
-                // Quadrados sólidos (solidez > 80%)
-                if (aspectRatio > 0.7 && aspectRatio < 1.4) {
-                    double boundingArea = boundingRect.width * boundingRect.height;
-                    if (area / boundingArea > 0.8) {
-                        // Desenha em VERDE FLUORESCENTE
-                        std::vector<std::vector<cv::Point>> drawContours = {approx};
-                        cv::drawContours(debugMat, drawContours, -1, cv::Scalar(0, 255, 0), 4);
-
+                if (aspectRatio > 0.4 && aspectRatio < 2.5) {
+                    double boundingArea = (double)bRect.width * bRect.height;
+                    if (area / boundingArea > 0.4) {
                         cv::Moments m = cv::moments(approx);
                         if (m.m00 > 0) {
-                            anchorCoords.push_back((double)(m.m10/m.m00) / scale);
-                            anchorCoords.push_back((double)(m.m01/m.m00) / scale);
+                            cv::Point center(m.m10/m.m00, m.m01/m.m00);
+                            candidates.push_back(center);
+                            
+                            // Desenha cada candidato individualmente com linha fina verde
+                            std::vector<std::vector<cv::Point>> drawCand = {approx};
+                            cv::drawContours(debugMat, drawCand, -1, cv::Scalar(0, 200, 0), 2);
+                            // E um pequeno círculo no centro
+                            cv::circle(debugMat, center, 3, cv::Scalar(0, 255, 0), -1);
                         }
                     }
                 }
             }
-            if (anchorCoords.size() >= 40) break;
         }
 
-        // Encode para JPEG (A cada 2 segundos para não travar, mesmo sem marcadores)
+        std::vector<double> finalAnchors;
+        bool isGabaritoFound = false;
+
+        if (candidates.size() >= 4) {
+            cv::Point tl(0, 0), tr(small.cols, 0), br(small.cols, small.rows), bl(0, small.rows);
+            cv::Point bestTL, bestTR, bestBR, bestBL;
+            double dTL = 1e9, dTR = 1e9, dBR = 1e9, dBL = 1e9;
+
+            for (const auto& p : candidates) {
+                double dist = cv::norm(p - tl); if (dist < dTL) { dTL = dist; bestTL = p; }
+                dist = cv::norm(p - tr); if (dist < dTR) { dTR = dist; bestTR = p; }
+                dist = cv::norm(p - br); if (dist < dBR) { dBR = dist; bestBR = p; }
+                dist = cv::norm(p - bl); if (dist < dBL) { dBL = dist; bestBL = p; }
+            }
+
+            double topWidth = cv::norm(bestTL - bestTR);
+            double minExpectedWidth = small.cols * 0.4; 
+
+            std::vector<cv::Point> quad = {bestTL, bestTR, bestBR, bestBL};
+            double quadArea = cv::contourArea(quad);
+
+            if (topWidth > minExpectedWidth && quadArea > (small.cols * small.rows * 0.10)) {
+                isGabaritoFound = true;
+                std::vector<std::vector<cv::Point>> drawQuad = {quad};
+                cv::drawContours(debugMat, drawQuad, -1, cv::Scalar(0, 255, 0), 4);
+                
+                finalAnchors.push_back((double)bestTL.x / scale); finalAnchors.push_back((double)bestTL.y / scale);
+                finalAnchors.push_back((double)bestTR.x / scale); finalAnchors.push_back((double)bestTR.y / scale);
+                finalAnchors.push_back((double)bestBR.x / scale); finalAnchors.push_back((double)bestBR.y / scale);
+                finalAnchors.push_back((double)bestBL.x / scale); finalAnchors.push_back((double)bestBL.y / scale);
+            }
+        }
+
+        if (finalAnchors.empty()) {
+            for (const auto& p : candidates) {
+                finalAnchors.push_back((double)p.x / scale);
+                finalAnchors.push_back((double)p.y / scale);
+            }
+        }
+
         static long long lastImageTime = 0;
         auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        
         std::vector<uchar> jpgBuf;
-        if (now_ms - lastImageTime > 2000) {
+        if (now_ms - lastImageTime > 1000) {
             cv::Mat rotatedDebug, tinyDebug;
-            // Rotaciona e diminui muito o tamanho para fluidez total
             cv::rotate(debugMat, rotatedDebug, cv::ROTATE_90_CLOCKWISE);
             cv::resize(rotatedDebug, tinyDebug, cv::Size(), 0.5, 0.5, cv::INTER_NEAREST);
-            
-            std::vector<int> params = {cv::IMWRITE_JPEG_QUALITY, 60};
-            cv::imencode(".jpg", tinyDebug, jpgBuf, params);
+            cv::imencode(".jpg", tinyDebug, jpgBuf, {cv::IMWRITE_JPEG_QUALITY, 70});
             lastImageTime = now_ms;
         }
 
@@ -116,10 +145,9 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             env->DeleteLocalRef(base64String);
         }
 
-        // Bloqueado conforme pedido: não mostrar detecção automática ainda
         jclass booleanClass = env->FindClass("java/lang/Boolean");
         jmethodID booleanValueOf = env->GetStaticMethodID(booleanClass, "valueOf", "(Z)Ljava/lang/Boolean;");
-        jobject detVal = env->CallStaticObjectMethod(booleanClass, booleanValueOf, (jboolean)false);
+        jobject detVal = env->CallStaticObjectMethod(booleanClass, booleanValueOf, (jboolean)isGabaritoFound);
         env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("detected"), detVal);
 
         jclass arrayListClass = env->FindClass("java/util/ArrayList");
@@ -128,7 +156,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         jobject anchorsList = env->NewObject(arrayListClass, arrayListInit);
         jclass doubleClass = env->FindClass("java/lang/Double");
         jmethodID doubleValueOf = env->GetStaticMethodID(doubleClass, "valueOf", "(D)Ljava/lang/Double;");
-        for (double val : anchorCoords) {
+        for (double val : finalAnchors) {
             jobject dObj = env->CallStaticObjectMethod(doubleClass, doubleValueOf, val);
             env->CallBooleanMethod(anchorsList, arrayListAdd, dObj);
             env->DeleteLocalRef(dObj);
