@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { StyleSheet, Text, View, Linking, TouchableOpacity, SafeAreaView, ScrollView, useWindowDimensions } from 'react-native';
+import { StyleSheet, Text, View, Linking, TouchableOpacity, SafeAreaView, ScrollView, useWindowDimensions, Image } from 'react-native';
 import { Camera, useCameraDevice, useFrameProcessor, VisionCameraProxy, runAtTargetFps } from 'react-native-vision-camera';
 import { Worklets } from 'react-native-worklets-core';
 
@@ -14,6 +14,7 @@ interface GradeAiResult {
   anchors?: Point[];
   frameWidth?: number;
   frameHeight?: number;
+  debugImageBase64?: string;
 }
 
 export default function ExampleApp() {
@@ -24,9 +25,11 @@ export default function ExampleApp() {
   const [results, setResults] = useState<GradeAiResult | null>(null);
   const [liveAnchors, setLiveAnchors] = useState<Point[]>([]);
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
+  const [debugImage, setDebugImage] = useState<string | null>(null);
   
   // Ref para manter a persistência dos pontos sem causar re-render infinito
   const anchorsTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+  const lastDebugUpdateRef = React.useRef<number>(0);
 
   const device = useCameraDevice('back');
 
@@ -35,8 +38,14 @@ export default function ExampleApp() {
   const updateResults = Worklets.createRunOnJS((data: any) => {
     if (!data) return;
 
-    if (data.detected) {
-      setResults(data);
+    // Atualiza resultados (mesmo que detected seja false, para limpar a UI se necessário)
+    setResults(data);
+
+    // Lógica de congelamento da imagem de debug por 1 segundo
+    const now = Date.now();
+    if (data.debugImageBase64 && (now - lastDebugUpdateRef.current > 1000)) {
+      setDebugImage(`data:image/jpeg;base64,${data.debugImageBase64}`);
+      lastDebugUpdateRef.current = now;
     }
     
     if (data.anchors && data.anchors.length > 0) {
@@ -53,10 +62,6 @@ export default function ExampleApp() {
       anchorsTimeoutRef.current = setTimeout(() => {
         setLiveAnchors([]);
       }, 800);
-    }
-
-    if (data.frameWidth && data.frameHeight) {
-      setFrameSize({ width: data.frameWidth, height: data.frameHeight });
     }
   });
 
@@ -93,19 +98,20 @@ export default function ExampleApp() {
 
   // Função para escalar as coordenadas da imagem para a tela
   const getScaledPoint = (point: Point) => {
-    // Nota: No Android, o frame da câmera costuma vir invertido (landscape vs portrait)
-    // Se o frameWidth > frameHeight, invertemos na conta
-    const isLandscape = frameSize.width > frameSize.height;
+    // Se a imagem no OpenCV está 90 graus rotacionada anti-horário:
+    // O FrameWidth (ex: 640) vira a Altura da tela
+    // O FrameHeight (ex: 480) vira a Largura da tela
     
-    // Calcula as proporções reais
-    const scaleX = screenWidth / (isLandscape ? frameSize.height : frameSize.width);
-    const scaleY = screenHeight / (isLandscape ? frameSize.width : frameSize.height);
+    const scaleX = screenWidth / frameSize.height;
+    const scaleY = screenHeight / frameSize.width;
 
-    // Ajuste de rotação para Android (Portrait)
-    // Inverte o X do sensor (frameWidth - point.x) se as bolinhas estiverem espelhadas
+    // Rotação 90 graus Anti-Horário -> Portrait:
+    // x_tela = y_imagem
+    // y_tela = (largura_imagem - x_imagem)
+    
     return {
       x: point.y * scaleX, 
-      y: (isLandscape ? (frameSize.width - point.x) : point.x) * scaleY
+      y: (frameSize.width - point.x) * scaleY
     };
   };
 
@@ -200,7 +206,15 @@ export default function ExampleApp() {
         <Text style={styles.torchButtonText}>{torch === 'off' ? '🔦' : '💡'}</Text>
       </TouchableOpacity>
 
-      {results && results.detected ? (
+      {debugImage && (
+        <View style={styles.debugContainer}>
+          <Text style={styles.debugTitle}>Visão OpenCV (Threshold)</Text>
+          <Image source={{ uri: debugImage }} style={styles.debugImage} />
+        </View>
+      )}
+
+      {/* Comentado temporariamente para não mostrar Gabarito Detectado prematuramente */}
+      {/* results && results.detected ? (
         <View style={styles.resultsOverlay}>
           <Text style={styles.resultsTitle}>Gabarito Detectado!</Text>
           <ScrollView style={styles.resultsScroll}>
@@ -218,11 +232,11 @@ export default function ExampleApp() {
             <Text style={styles.clearButtonText}>Limpar</Text>
           </TouchableOpacity>
         </View>
-      ) : (
+      ) : ( */}
         <View style={styles.overlay}>
           <Text style={styles.overlayText}>Aponte para o gabarito</Text>
         </View>
-      )}
+      {/* ) */}
     </View>
   );
 }
@@ -395,5 +409,27 @@ const styles = StyleSheet.create({
   },
   torchButtonText: {
     fontSize: 20,
+  },
+  debugContainer: {
+    position: 'absolute',
+    top: 100,
+    right: 20,
+    width: 160,
+    height: 140,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    borderRadius: 10,
+    padding: 5,
+    alignItems: 'center',
+  },
+  debugTitle: {
+    color: 'white',
+    fontSize: 10,
+    marginBottom: 5,
+  },
+  debugImage: {
+    width: 150,
+    height: 112,
+    backgroundColor: 'black',
+    borderRadius: 5,
   },
 });
