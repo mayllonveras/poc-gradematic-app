@@ -46,28 +46,34 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
 
         for (const auto& contour : contours) {
             double area = cv::contourArea(contour);
-            if (area < minArea) continue; 
+            if (area < minArea) continue;
 
             double peri = cv::arcLength(contour, true);
+            if (peri <= 0) continue;
+
+            // Circularity: ~1.0 for circles, ~0.785 for perfect squares
+            double circularity = 4.0 * M_PI * area / (peri * peri);
+
             std::vector<cv::Point> approx;
             cv::approxPolyDP(contour, approx, 0.03 * peri, true);
-            
-            if (approx.size() >= 4 && approx.size() <= 8) {
+
+            // Only accept quadrilaterals (4 vertices) with low circularity = squares/rectangles (corner markers)
+            // Circles (bubbles) have circularity > 0.85 and approx.size() > 4
+            if (approx.size() == 4 && circularity < 0.85) {
                 cv::Rect bRect = cv::boundingRect(approx);
                 double aspectRatio = (double)bRect.width / bRect.height;
-                
-                if (aspectRatio > 0.4 && aspectRatio < 2.5) {
+
+                // Tighter aspect ratio: corner markers are roughly square
+                if (aspectRatio > 0.6 && aspectRatio < 1.67) {
                     double boundingArea = (double)bRect.width * bRect.height;
-                    if (area / boundingArea > 0.4) {
+                    if (area / boundingArea > 0.5) {
                         cv::Moments m = cv::moments(approx);
                         if (m.m00 > 0) {
                             cv::Point center(m.m10/m.m00, m.m01/m.m00);
                             candidates.push_back(center);
-                            
-                            // Desenha cada candidato individualmente com linha fina verde
+
                             std::vector<std::vector<cv::Point>> drawCand = {approx};
                             cv::drawContours(debugMat, drawCand, -1, cv::Scalar(0, 200, 0), 2);
-                            // E um pequeno círculo no centro
                             cv::circle(debugMat, center, 3, cv::Scalar(0, 255, 0), -1);
                         }
                     }
