@@ -15,6 +15,7 @@ interface GradeAiResult {
   frameWidth?: number;
   frameHeight?: number;
   debugImageBase64?: string;
+  warpedImageBase64?: string;
 }
 
 export default function ExampleApp() {
@@ -25,8 +26,9 @@ export default function ExampleApp() {
   const [results, setResults] = useState<GradeAiResult | null>(null);
   const [liveAnchors, setLiveAnchors] = useState<Point[]>([]);
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
-  const [debugImage, setDebugImage] = useState<string | null>(null);
+  const [warpedImage, setWarpedImage] = useState<string | null>(null);
   const [topMarkersFound, setTopMarkersFound] = useState(false);
+  const warpedTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   
   // Ref para manter a persistência dos pontos sem causar re-render infinito
   const anchorsTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
@@ -41,11 +43,18 @@ export default function ExampleApp() {
 
     setResults(data);
 
-    if (data.debugImageBase64) {
-      setDebugImage(`data:image/jpeg;base64,${data.debugImageBase64}`);
+    if (data.frameWidth && data.frameHeight) {
+      setFrameSize({ width: data.frameWidth, height: data.frameHeight });
+      console.log('[GradeAi] frameSize:', data.frameWidth, 'x', data.frameHeight, '| detected:', data.detected, '| anchors:', data.anchors?.length);
+    }
+
+    if (data.warpedImageBase64) {
+      setWarpedImage(`data:image/jpeg;base64,${data.warpedImageBase64}`);
+      if (warpedTimeoutRef.current) clearTimeout(warpedTimeoutRef.current);
+      warpedTimeoutRef.current = setTimeout(() => setWarpedImage(null), 1500);
     }
     
-    if (data.anchors && data.anchors.length > 0) {
+    if (data.anchors && data.anchors.length >= 8) {
       const points: Point[] = [];
       let foundLeft = false;
       let foundRight = false;
@@ -133,8 +142,8 @@ export default function ExampleApp() {
 
     // 4. Aplica a rotação de 90 deg e subtrai o offset do corte
     return {
-      x: point.y * scale - offsetX, 
-      y: (frameSize.width - point.x) * scale - offsetY
+      x: (frameSize.height - point.y) * scale - offsetX,
+      y: point.x * scale - offsetY
     };
   };
 
@@ -205,11 +214,23 @@ export default function ExampleApp() {
             key={index}
             style={[
               styles.anchorMarker,
-              { left: scaled.x, top: scaled.y }
+              { left: scaled.x - 10, top: scaled.y - 10 }
             ]}
           />
         );
       })}
+
+      {/* Gabarito corrigido com ajuste de perspectiva */}
+      {warpedImage && (
+        <View style={styles.warpedContainer}>
+          <Text style={styles.warpedTitle}>Gabarito detectado</Text>
+          <Image
+            source={{ uri: warpedImage }}
+            style={styles.warpedImage}
+            resizeMode="contain"
+          />
+        </View>
+      )}
 
       {/* Guias visuais para alinhar os marcadores superiores */}
       <View style={styles.guideContainer}>
@@ -245,16 +266,6 @@ export default function ExampleApp() {
         <Text style={styles.torchButtonText}>{torch === 'off' ? '🔦' : '💡'}</Text>
       </TouchableOpacity>
 
-      {debugImage && (
-        <View style={styles.debugContainer}>
-          <Text style={styles.debugTitle}>Visão OpenCV</Text>
-          <Image 
-            source={{ uri: debugImage }} 
-            style={styles.debugImage} 
-            resizeMode="contain"
-          />
-        </View>
-      )}
 
       {/* Comentado temporariamente para não mostrar Gabarito Detectado prematuramente */}
       {/* results && results.detected ? (
@@ -453,28 +464,31 @@ const styles = StyleSheet.create({
   torchButtonText: {
     fontSize: 20,
   },
-  debugContainer: {
+  warpedContainer: {
     position: 'absolute',
-    bottom: 50,
-    right: 20,
-    width: 130,
-    height: 180,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    borderRadius: 10,
-    padding: 5,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: '45%',
+    backgroundColor: 'rgba(0,0,0,0.85)',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 10,
     alignItems: 'center',
-    zIndex: 100,
+    zIndex: 50,
+    elevation: 20,
   },
-  debugTitle: {
-    color: 'white',
-    fontSize: 10,
-    marginBottom: 5,
+  warpedTitle: {
+    color: '#34c759',
+    fontWeight: 'bold',
+    fontSize: 14,
+    marginBottom: 6,
+    letterSpacing: 0.5,
   },
-  debugImage: {
-    width: 120,
-    height: 160,
-    backgroundColor: 'black',
-    borderRadius: 5,
+  warpedImage: {
+    flex: 1,
+    width: '100%',
+    borderRadius: 8,
   },
   guideContainer: {
     position: 'absolute',

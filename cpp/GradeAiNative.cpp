@@ -26,10 +26,13 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
     try {
         if (width <= 0 || height <= 0 || rowStride < width) return nullptr;
 
+        auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+
         cv::Mat gray(height, width, CV_8UC1, bufferAddr, (size_t)rowStride);
-        
+
         cv::Mat small;
-        float scale = 0.75f; 
+        float scale = 0.75f;
         cv::resize(gray, small, cv::Size(), scale, scale, cv::INTER_LINEAR);
 
         cv::Mat blurred, thresh;
@@ -82,6 +85,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         }
 
         std::vector<double> finalAnchors;
+        std::vector<uchar> warpedBuf;
         bool isGabaritoFound = false;
 
         if (candidates.size() >= 4) {
@@ -96,21 +100,60 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                 dist = cv::norm(p - bl); if (dist < dBL) { dBL = dist; bestBL = p; }
             }
 
-            double topWidth = cv::norm(bestTL - bestTR);
-            double minExpectedWidth = small.cols * 0.4; 
+            double topWidth    = cv::norm(bestTL - bestTR);
+            double bottomWidth = cv::norm(bestBL - bestBR);
+            double leftHeight  = cv::norm(bestTL - bestBL);
+            double rightHeight = cv::norm(bestTR - bestBR);
+            double minExpectedWidth = small.cols * 0.2;
+            double minExpectedHeight = small.rows * 0.2;
 
             std::vector<cv::Point> quad = {bestTL, bestTR, bestBR, bestBL};
             double quadArea = cv::contourArea(quad);
 
-            if (topWidth > minExpectedWidth && quadArea > (small.cols * small.rows * 0.10)) {
+            bool cornersDistinct = (topWidth > minExpectedWidth && leftHeight > minExpectedHeight &&
+                                    bottomWidth > minExpectedWidth && rightHeight > minExpectedHeight);
+
+            if (cornersDistinct && quadArea > (small.cols * small.rows * 0.04)) {
                 isGabaritoFound = true;
                 std::vector<std::vector<cv::Point>> drawQuad = {quad};
                 cv::drawContours(debugMat, drawQuad, -1, cv::Scalar(0, 255, 0), 4);
-                
+
                 finalAnchors.push_back((double)bestTL.x / scale); finalAnchors.push_back((double)bestTL.y / scale);
                 finalAnchors.push_back((double)bestTR.x / scale); finalAnchors.push_back((double)bestTR.y / scale);
                 finalAnchors.push_back((double)bestBR.x / scale); finalAnchors.push_back((double)bestBR.y / scale);
                 finalAnchors.push_back((double)bestBL.x / scale); finalAnchors.push_back((double)bestBL.y / scale);
+
+                // Perspectiva: ajusta a imagem do gabarito para vista top-down
+                static long long lastWarpTime = 0;
+                if (now_ms - lastWarpTime > 300) {
+                    double w1 = cv::norm(cv::Point2f(bestBR.x, bestBR.y) - cv::Point2f(bestBL.x, bestBL.y));
+                    double w2 = cv::norm(cv::Point2f(bestTR.x, bestTR.y) - cv::Point2f(bestTL.x, bestTL.y));
+                    double h1 = cv::norm(cv::Point2f(bestTR.x, bestTR.y) - cv::Point2f(bestBR.x, bestBR.y));
+                    double h2 = cv::norm(cv::Point2f(bestTL.x, bestTL.y) - cv::Point2f(bestBL.x, bestBL.y));
+                    int outW = (int)std::min(std::max(w1, w2), 600.0);
+                    int outH = (int)std::min(std::max(h1, h2), 800.0);
+
+                    if (outW > 20 && outH > 20) {
+                        std::vector<cv::Point2f> srcPts = {
+                            cv::Point2f(bestTL.x, bestTL.y),
+                            cv::Point2f(bestTR.x, bestTR.y),
+                            cv::Point2f(bestBR.x, bestBR.y),
+                            cv::Point2f(bestBL.x, bestBL.y)
+                        };
+                        std::vector<cv::Point2f> dstPts = {
+                            cv::Point2f(0, 0),
+                            cv::Point2f(outW - 1, 0),
+                            cv::Point2f(outW - 1, outH - 1),
+                            cv::Point2f(0, outH - 1)
+                        };
+                        cv::Mat M = cv::getPerspectiveTransform(srcPts, dstPts);
+                        cv::Mat warped, warpedUpright;
+                        cv::warpPerspective(small, warped, M, cv::Size(outW, outH));
+                        cv::rotate(warped, warpedUpright, cv::ROTATE_90_COUNTERCLOCKWISE);
+                        cv::imencode(".jpg", warpedUpright, warpedBuf, {cv::IMWRITE_JPEG_QUALITY, 88});
+                        lastWarpTime = now_ms;
+                    }
+                }
             }
         }
 
@@ -121,16 +164,6 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             }
         }
 
-        static long long lastImageTime = 0;
-        auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        std::vector<uchar> jpgBuf;
-        if (now_ms - lastImageTime > 1000) {
-            cv::Mat rotatedDebug, tinyDebug;
-            cv::rotate(debugMat, rotatedDebug, cv::ROTATE_90_CLOCKWISE);
-            cv::resize(rotatedDebug, tinyDebug, cv::Size(), 0.5, 0.5, cv::INTER_NEAREST);
-            cv::imencode(".jpg", tinyDebug, jpgBuf, {cv::IMWRITE_JPEG_QUALITY, 70});
-            lastImageTime = now_ms;
-        }
 
         jclass hashMapClass = env->FindClass("java/util/HashMap");
         jmethodID hashMapInit = env->GetMethodID(hashMapClass, "<init>", "()V");
@@ -139,13 +172,13 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
 
         env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("jniVersion"), env->NewStringUTF("2.0-real-cv"));
 
-        if (!jpgBuf.empty()) {
-            jbyteArray byteArray = env->NewByteArray(jpgBuf.size());
-            env->SetByteArrayRegion(byteArray, 0, jpgBuf.size(), (jbyte*)jpgBuf.data());
+        if (!warpedBuf.empty()) {
+            jbyteArray byteArray = env->NewByteArray(warpedBuf.size());
+            env->SetByteArrayRegion(byteArray, 0, warpedBuf.size(), (jbyte*)warpedBuf.data());
             jclass base64Class = env->FindClass("android/util/Base64");
             jmethodID encodeToString = env->GetStaticMethodID(base64Class, "encodeToString", "([BI)Ljava/lang/String;");
             jstring base64String = (jstring)env->CallStaticObjectMethod(base64Class, encodeToString, byteArray, 2);
-            env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("debugImageBase64"), base64String);
+            env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("warpedImageBase64"), base64String);
             env->DeleteLocalRef(byteArray);
             env->DeleteLocalRef(base64Class);
             env->DeleteLocalRef(base64String);
