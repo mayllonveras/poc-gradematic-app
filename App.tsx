@@ -27,8 +27,10 @@ export default function ExampleApp() {
   const [liveAnchors, setLiveAnchors] = useState<Point[]>([]);
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
   const [warpedImage, setWarpedImage] = useState<string | null>(null);
+  const [isCaptured, setIsCaptured] = useState(false);
   const [topMarkersFound, setTopMarkersFound] = useState(false);
   const warpedTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+  const isCapturedRef = React.useRef(false);
   
   // Ref para manter a persistência dos pontos sem causar re-render infinito
   const anchorsTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
@@ -48,10 +50,11 @@ export default function ExampleApp() {
       console.log('[GradeAi] frameSize:', data.frameWidth, 'x', data.frameHeight, '| detected:', data.detected, '| anchors:', data.anchors?.length);
     }
 
-    if (data.warpedImageBase64) {
-      setWarpedImage(`data:image/jpeg;base64,${data.warpedImageBase64}`);
+    if (data.warpedImageBase64 && !isCapturedRef.current) {
+      isCapturedRef.current = true;
+      setIsCaptured(true);
       if (warpedTimeoutRef.current) clearTimeout(warpedTimeoutRef.current);
-      warpedTimeoutRef.current = setTimeout(() => setWarpedImage(null), 1500);
+      setWarpedImage(`data:image/jpeg;base64,${data.warpedImageBase64}`);
     }
     
     if (data.anchors && data.anchors.length >= 8) {
@@ -201,13 +204,13 @@ export default function ExampleApp() {
       <Camera
         style={StyleSheet.absoluteFill}
         device={device}
-        isActive={true}
+        isActive={!isCaptured}
         frameProcessor={frameProcessor}
         torch={torch}
       />
       
       {/* Visualização das âncoras (pontos verdes) */}
-      {liveAnchors.map((anchor, index) => {
+      {!isCaptured && liveAnchors.map((anchor, index) => {
         const scaled = getScaledPoint(anchor);
         return (
           <View 
@@ -229,28 +232,45 @@ export default function ExampleApp() {
             style={styles.warpedImage}
             resizeMode="contain"
           />
+          <TouchableOpacity
+            style={styles.repeatButton}
+            onPress={() => {
+              isCapturedRef.current = false;
+              setIsCaptured(false);
+              setWarpedImage(null);
+              setLiveAnchors([]);
+              setResults(null);
+            }}
+          >
+            <Text style={styles.repeatButtonText}>Repetir</Text>
+          </TouchableOpacity>
         </View>
       )}
 
-      {/* Guias visuais para alinhar os marcadores superiores */}
-      <View style={styles.guideContainer}>
-        <View style={styles.guideBox} />
-        <View style={styles.guideBox} />
-      </View>
-      <Text style={styles.guideInstruction}>
-        Alinhe os marcadores do topo nos quadrados
-      </Text>
-
-      {/* Mensagem de sucesso quando o topo estiver alinhado */}
-      {topMarkersFound && (
-        <View style={styles.successBadge}>
-          <Text style={styles.successBadgeText}>Marcadores superiores encontrados!</Text>
-        </View>
+      {/* Guias e instruções apenas durante a captura */}
+      {!isCaptured && (
+        <>
+          <View style={styles.guideContainer}>
+            <View style={styles.guideBox} />
+            <View style={styles.guideBox} />
+          </View>
+          <Text style={styles.guideInstruction}>
+            Alinhe os marcadores do topo nos quadrados
+          </Text>
+          {topMarkersFound && (
+            <View style={styles.successBadge}>
+              <Text style={styles.successBadgeText}>Marcadores superiores encontrados!</Text>
+            </View>
+          )}
+        </>
       )}
 
       <TouchableOpacity 
         style={styles.closeButton}
         onPress={() => {
+          isCapturedRef.current = false;
+          setIsCaptured(false);
+          setWarpedImage(null);
           setResults(null);
           setIsScanning(false);
           setTorch('off');
@@ -489,6 +509,18 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     borderRadius: 8,
+  },
+  repeatButton: {
+    marginTop: 10,
+    backgroundColor: '#0071e3',
+    paddingVertical: 12,
+    paddingHorizontal: 40,
+    borderRadius: 20,
+  },
+  repeatButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
   },
   guideContainer: {
     position: 'absolute',
