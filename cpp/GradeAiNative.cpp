@@ -183,8 +183,8 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double hSpreadFrac  = 1.19; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
 
                         // Tamanho dos círculos em relação à célula (0.0–1.0)
-                        double circleHFrac  = 0.8; // fração da largura da célula  (diminuir → mais espaço horizontal)
-                        double circleVFrac  = 0.8; // fração da altura da célula   (diminuir → círculos menores)
+                        double circleHFrac  = 0.95; // fração da largura da célula  (diminuir → mais espaço horizontal)
+                        double circleVFrac  = 0.95; // fração da altura da célula   (diminuir → círculos menores)
                         // ─────────────────────────────────────────────────────
 
                         int gx0 = (int)(warpedUpright.cols * marginLeft);
@@ -207,30 +207,53 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         cv::Mat warpedAnnotated;
                         cv::cvtColor(warpedUpright, warpedAnnotated, cv::COLOR_GRAY2BGR);
 
-                        // Bordas de cada coluna (debug)
-                        cv::rectangle(warpedAnnotated,
-                            cv::Point(colStart[0], gy0 + vOff), cv::Point(colStart[0] + colW, gy0 + vOff + usedH),
-                            cv::Scalar(0, 255, 0), 1);
-                        cv::rectangle(warpedAnnotated,
-                            cv::Point(colStart[1], gy0 + vOff), cv::Point(colStart[1] + colW, gy0 + vOff + usedH),
-                            cv::Scalar(0, 255, 0), 1);
+                        // Limiar absoluto mínimo (filtra linhas em branco)
+                        double fillThreshold = 160.0;
+                        // A bolha marcada deve ser ao menos X% mais escura que a média das outras 4
+                        double relativeRatio = 0.85;
 
                         for (int colGroup = 0; colGroup < 2; colGroup++) {
                             for (int row = 0; row < numRows; row++) {
                                 int qNum = colGroup * numRows + row + 1;
                                 if (qNum > nQ) break;
+
+                                // 1ª passagem: amostra as 5 alternativas
+                                double vals[5];
+                                cv::Point centers[5];
                                 for (int alt = 0; alt < 5; alt++) {
                                     int cx = colStart[colGroup] + alt * spreadCellW + spreadCellW / 2;
                                     int cy = gy0 + vOff + row * cellH + cellH / 2;
+                                    centers[alt] = cv::Point(cx, cy);
                                     cv::Rect sr(cx - sw/2, cy - sh/2, sw, sh);
                                     sr &= cv::Rect(0, 0, warpedUpright.cols, warpedUpright.rows);
-                                    double avg = cv::mean(warpedUpright(sr))[0];
+                                    vals[alt] = cv::mean(warpedUpright(sr))[0];
+                                }
+
+                                // Encontra a mais escura
+                                int darkestAlt = 0;
+                                double minVal = vals[0];
+                                double sumVal = 0;
+                                for (int alt = 0; alt < 5; alt++) {
+                                    sumVal += vals[alt];
+                                    if (vals[alt] < minVal) { minVal = vals[alt]; darkestAlt = alt; }
+                                }
+                                double avgOthers = (sumVal - minVal) / 4.0;
+
+                                // Marcada se: abaixo do limiar absoluto E significativamente mais escura
+                                bool anyFilled = (minVal < fillThreshold) && (minVal < avgOthers * relativeRatio);
+
+                                // 2ª passagem: desenha e registra
+                                int r = std::min(sw, sh) / 2;
+                                for (int alt = 0; alt < 5; alt++) {
+                                    bool filled = anyFilled && (alt == darkestAlt);
                                     bubbleData.push_back((double)qNum);
                                     bubbleData.push_back((double)alt);
-                                    bubbleData.push_back(avg / 255.0);
-                                    // Modo calibração: todos os contornos em ciano
-                                    int r = std::min(sw, sh) / 2;
-                                    cv::circle(warpedAnnotated, cv::Point(cx, cy), r, cv::Scalar(255, 255, 0), 2);
+                                    bubbleData.push_back(vals[alt] / 255.0);
+                                    if (filled) {
+                                        cv::circle(warpedAnnotated, centers[alt], r, cv::Scalar(0, 140, 255), -1);
+                                    } else {
+                                        cv::circle(warpedAnnotated, centers[alt], r, cv::Scalar(120, 120, 120), 1);
+                                    }
                                 }
                             }
                         }
