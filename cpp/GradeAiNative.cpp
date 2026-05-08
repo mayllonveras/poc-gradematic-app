@@ -85,8 +85,11 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         }
 
         std::vector<double> finalAnchors;
+        std::vector<double> bubbleData;
         std::vector<uchar> warpedBuf;
         bool isGabaritoFound = false;
+        static int stabilityCount = 0;
+        static const int STABILITY_THRESHOLD = 20;
 
         if (candidates.size() >= 4) {
             cv::Point tl(0, 0), tr(small.cols, 0), br(small.cols, small.rows), bl(0, small.rows);
@@ -114,7 +117,9 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                                     bottomWidth > minExpectedWidth && rightHeight > minExpectedHeight);
 
             if (cornersDistinct && quadArea > (small.cols * small.rows * 0.04)) {
-                isGabaritoFound = true;
+                stabilityCount++;
+                isGabaritoFound = stabilityCount >= STABILITY_THRESHOLD;
+
                 std::vector<std::vector<cv::Point>> drawQuad = {quad};
                 cv::drawContours(debugMat, drawQuad, -1, cv::Scalar(0, 255, 0), 4);
 
@@ -123,9 +128,9 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                 finalAnchors.push_back((double)bestBR.x / scale); finalAnchors.push_back((double)bestBR.y / scale);
                 finalAnchors.push_back((double)bestBL.x / scale); finalAnchors.push_back((double)bestBL.y / scale);
 
-                // Perspectiva: ajusta a imagem do gabarito para vista top-down
+                // Perspectiva: só gera após estabilização
                 static long long lastWarpTime = 0;
-                if (now_ms - lastWarpTime > 300) {
+                if (isGabaritoFound && now_ms - lastWarpTime > 300) {
                     double w1 = cv::norm(cv::Point2f(bestBR.x, bestBR.y) - cv::Point2f(bestBL.x, bestBL.y));
                     double w2 = cv::norm(cv::Point2f(bestTR.x, bestTR.y) - cv::Point2f(bestTL.x, bestTL.y));
                     double h1 = cv::norm(cv::Point2f(bestTR.x, bestTR.y) - cv::Point2f(bestBR.x, bestBR.y));
@@ -150,7 +155,50 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         cv::Mat warped, warpedUpright;
                         cv::warpPerspective(small, warped, M, cv::Size(outW, outH));
                         cv::rotate(warped, warpedUpright, cv::ROTATE_90_CLOCKWISE);
-                        cv::imencode(".jpg", warpedUpright, warpedBuf, {cv::IMWRITE_JPEG_QUALITY, 88});
+
+                        // Detectar bolhas (alternativas) na imagem corrigida
+                        double wImg = (double)warpedUpright.cols;
+                        double hImg = (double)warpedUpright.rows;
+                        double totalImgArea = wImg * hImg;
+                        double minBubArea = totalImgArea * 0.0003;
+                        double maxBubArea = totalImgArea * 0.006;
+
+                        cv::Mat wBlur, wThresh;
+                        cv::GaussianBlur(warpedUpright, wBlur, cv::Size(5, 5), 0);
+                        cv::adaptiveThreshold(wBlur, wThresh, 255,
+                            cv::ADAPTIVE_THRESH_GAUSSIAN_C, cv::THRESH_BINARY_INV, 15, 4);
+
+                        std::vector<std::vector<cv::Point>> bCont;
+                        cv::findContours(wThresh, bCont, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+
+                        cv::Mat warpedAnnotated;
+                        cv::cvtColor(warpedUpright, warpedAnnotated, cv::COLOR_GRAY2BGR);
+
+                        for (const auto& bc : bCont) {
+                            double area = cv::contourArea(bc);
+                            if (area < minBubArea || area > maxBubArea) continue;
+                            double peri = cv::arcLength(bc, true);
+                            if (peri <= 0) continue;
+                            double circ = 4.0 * M_PI * area / (peri * peri);
+                            if (circ < 0.65) continue;
+                            cv::Rect br = cv::boundingRect(bc);
+                            double ar = (double)br.width / br.height;
+                            if (ar < 0.5 || ar > 2.0) continue;
+
+                            cv::Moments bm = cv::moments(bc);
+                            if (bm.m00 > 0) {
+                                double cx = bm.m10 / bm.m00;
+                                double cy = bm.m01 / bm.m00;
+                                double r = std::sqrt(area / M_PI);
+                                bubbleData.push_back(cx / wImg);
+                                bubbleData.push_back(cy / hImg);
+                                bubbleData.push_back(r / std::max(wImg, hImg));
+                                cv::circle(warpedAnnotated, cv::Point((int)cx, (int)cy),
+                                    (int)r, cv::Scalar(0, 120, 255), 2);
+                            }
+                        }
+
+                        cv::imencode(".jpg", warpedAnnotated, warpedBuf, {cv::IMWRITE_JPEG_QUALITY, 88});
                         lastWarpTime = now_ms;
                     }
                 }
@@ -158,6 +206,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         }
 
         if (finalAnchors.empty()) {
+            stabilityCount = 0;
             for (const auto& p : candidates) {
                 finalAnchors.push_back((double)p.x / scale);
                 finalAnchors.push_back((double)p.y / scale);
@@ -171,6 +220,14 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         jobject resultRoot = env->NewObject(hashMapClass, hashMapInit);
 
         env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("jniVersion"), env->NewStringUTF("2.0-real-cv"));
+
+        // Progresso de estabilização (0.0 a 1.0)
+        double progress = std::min(1.0, (double)stabilityCount / STABILITY_THRESHOLD);
+        jobject progressVal = env->CallStaticObjectMethod(
+            env->FindClass("java/lang/Double"),
+            env->GetStaticMethodID(env->FindClass("java/lang/Double"), "valueOf", "(D)Ljava/lang/Double;"),
+            progress);
+        env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("stabilityProgress"), progressVal);
 
         if (!warpedBuf.empty()) {
             jbyteArray byteArray = env->NewByteArray(warpedBuf.size());
@@ -201,6 +258,15 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             env->DeleteLocalRef(dObj);
         }
         env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("anchors"), anchorsList);
+
+        jobject bubblesList = env->NewObject(arrayListClass, arrayListInit);
+        for (double val : bubbleData) {
+            jobject dObj = env->CallStaticObjectMethod(doubleClass, doubleValueOf, val);
+            env->CallBooleanMethod(bubblesList, arrayListAdd, dObj);
+            env->DeleteLocalRef(dObj);
+        }
+        env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("bubbles"), bubblesList);
+        env->DeleteLocalRef(bubblesList);
 
         jclass intClass = env->FindClass("java/lang/Integer");
         jmethodID intValueOf = env->GetStaticMethodID(intClass, "valueOf", "(I)Ljava/lang/Integer;");

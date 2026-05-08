@@ -16,6 +16,7 @@ interface GradeAiResult {
   frameHeight?: number;
   debugImageBase64?: string;
   warpedImageBase64?: string;
+  bubbles?: number[];
 }
 
 export default function ExampleApp() {
@@ -28,6 +29,8 @@ export default function ExampleApp() {
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
   const [warpedImage, setWarpedImage] = useState<string | null>(null);
   const [isCaptured, setIsCaptured] = useState(false);
+  const [bubbleCount, setBubbleCount] = useState(0);
+  const [stabilityProgress, setStabilityProgress] = useState(0);
   const [topMarkersFound, setTopMarkersFound] = useState(false);
   const warpedTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   const isCapturedRef = React.useRef(false);
@@ -47,7 +50,10 @@ export default function ExampleApp() {
 
     if (data.frameWidth && data.frameHeight) {
       setFrameSize({ width: data.frameWidth, height: data.frameHeight });
-      console.log('[GradeAi] frameSize:', data.frameWidth, 'x', data.frameHeight, '| detected:', data.detected, '| anchors:', data.anchors?.length);
+    }
+
+    if (data.stabilityProgress !== undefined) {
+      setStabilityProgress(data.stabilityProgress as number);
     }
 
     if (data.warpedImageBase64 && !isCapturedRef.current) {
@@ -55,6 +61,7 @@ export default function ExampleApp() {
       setIsCaptured(true);
       if (warpedTimeoutRef.current) clearTimeout(warpedTimeoutRef.current);
       setWarpedImage(`data:image/jpeg;base64,${data.warpedImageBase64}`);
+      setBubbleCount(data.bubbles ? Math.round(data.bubbles.length / 3) : 0);
     }
     
     if (data.anchors && data.anchors.length >= 8) {
@@ -227,6 +234,11 @@ export default function ExampleApp() {
       {warpedImage && (
         <View style={styles.warpedContainer}>
           <Text style={styles.warpedTitle}>Gabarito detectado</Text>
+          {bubbleCount > 0 && (
+            <Text style={styles.bubbleCountText}>
+              {bubbleCount} alternativas detectadas
+            </Text>
+          )}
           <Image
             source={{ uri: warpedImage }}
             style={styles.warpedImage}
@@ -240,6 +252,7 @@ export default function ExampleApp() {
               setWarpedImage(null);
               setLiveAnchors([]);
               setResults(null);
+              setBubbleCount(0);
             }}
           >
             <Text style={styles.repeatButtonText}>Repetir</Text>
@@ -260,6 +273,14 @@ export default function ExampleApp() {
           {topMarkersFound && (
             <View style={styles.successBadge}>
               <Text style={styles.successBadgeText}>Marcadores superiores encontrados!</Text>
+            </View>
+          )}
+          {liveAnchors.length > 0 && stabilityProgress < 1 && (
+            <View style={styles.stabilityContainer}>
+              <Text style={styles.stabilityText}>Segure firme...</Text>
+              <View style={styles.stabilityBar}>
+                <View style={[styles.stabilityFill, { width: `${stabilityProgress * 100}%` as any }]} />
+              </View>
             </View>
           )}
         </>
@@ -502,13 +523,46 @@ const styles = StyleSheet.create({
     color: '#34c759',
     fontWeight: 'bold',
     fontSize: 14,
-    marginBottom: 6,
     letterSpacing: 0.5,
+  },
+  bubbleCountText: {
+    color: '#ffffffaa',
+    fontSize: 11,
+    marginBottom: 6,
   },
   warpedImage: {
     flex: 1,
     width: '100%',
     borderRadius: 8,
+  },
+  stabilityContainer: {
+    position: 'absolute',
+    bottom: 110,
+    alignSelf: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    paddingVertical: 8,
+    paddingHorizontal: 20,
+    borderRadius: 16,
+    zIndex: 10,
+  },
+  stabilityText: {
+    color: 'white',
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  stabilityBar: {
+    width: 160,
+    height: 6,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  stabilityFill: {
+    height: '100%',
+    backgroundColor: '#34c759',
+    borderRadius: 3,
   },
   repeatButton: {
     marginTop: 10,
