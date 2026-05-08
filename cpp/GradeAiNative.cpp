@@ -180,7 +180,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double vertScale    = 0.85; // ex: 0.75 = usa 75% da altura disponível
 
                         // Espaçamento entre centros das bolhas dentro da coluna
-                        double hSpreadFrac  = 1.15; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
+                        double hSpreadFrac  = 1.19; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
 
                         // Tamanho dos círculos em relação à célula (0.0–1.0)
                         double circleHFrac  = 0.8; // fração da largura da célula  (diminuir → mais espaço horizontal)
