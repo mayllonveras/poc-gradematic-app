@@ -29,9 +29,10 @@ export default function ExampleApp() {
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
   const [warpedImage, setWarpedImage] = useState<string | null>(null);
   const [isCaptured, setIsCaptured] = useState(false);
-  const [bubbleCount, setBubbleCount] = useState(0);
+  const [answers, setAnswers] = useState<{ [q: number]: string }>({});
   const [stabilityProgress, setStabilityProgress] = useState(0);
   const [topMarkersFound, setTopMarkersFound] = useState(false);
+  const [numQuestions, setNumQuestions] = useState(10);
   const warpedTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   const isCapturedRef = React.useRef(false);
   
@@ -61,7 +62,27 @@ export default function ExampleApp() {
       setIsCaptured(true);
       if (warpedTimeoutRef.current) clearTimeout(warpedTimeoutRef.current);
       setWarpedImage(`data:image/jpeg;base64,${data.warpedImageBase64}`);
-      setBubbleCount(data.bubbles ? Math.round(data.bubbles.length / 3) : 0);
+
+      if (data.bubbles && data.bubbles.length >= 3) {
+        const ALTS = ['A', 'B', 'C', 'D', 'E'];
+        const byQ: { [q: number]: { alt: number; intensity: number }[] } = {};
+        for (let i = 0; i < data.bubbles.length; i += 3) {
+          const q = Math.round(data.bubbles[i]);
+          const alt = Math.round(data.bubbles[i + 1]);
+          const intensity = data.bubbles[i + 2];
+          if (!byQ[q]) byQ[q] = [];
+          byQ[q].push({ alt, intensity });
+        }
+        const parsed: { [q: number]: string } = {};
+        for (const qStr of Object.keys(byQ)) {
+          const q = parseInt(qStr);
+          const darkest = byQ[q].reduce((a, b) => a.intensity < b.intensity ? a : b);
+          if (darkest.intensity < 0.43) {
+            parsed[q] = ALTS[darkest.alt];
+          }
+        }
+        setAnswers(parsed);
+      }
     }
     
     if (data.anchors && data.anchors.length >= 8) {
@@ -125,13 +146,13 @@ export default function ExampleApp() {
       'worklet';
       try {
         if (plugin == null) return;
-        const result = plugin.call(frame) as unknown as GradeAiResult;
+        const result = plugin.call(frame, { numQuestions }) as unknown as GradeAiResult;
         updateResults(result);
       } catch (e: any) {
         console.error('Frame Processor Error:', e.toString());
       }
     });
-  }, [plugin, updateResults]);
+  }, [plugin, updateResults, numQuestions]);
 
   // Função para escalar as coordenadas da imagem para a tela
   const getScaledPoint = (point: Point) => {
@@ -164,7 +185,20 @@ export default function ExampleApp() {
           <Text style={styles.title}>GradeAi</Text>
           <Text style={styles.subtitle}>Escaner de Gabaritos Inteligente</Text>
           
-          <TouchableOpacity 
+          <Text style={styles.qSelectorLabel}>Número de questões</Text>
+          <View style={styles.qSelectorRow}>
+            {[8, 10, 15, 20, 25, 30].map(n => (
+              <TouchableOpacity
+                key={n}
+                style={[styles.qChip, numQuestions === n && styles.qChipActive]}
+                onPress={() => setNumQuestions(n)}
+              >
+                <Text style={[styles.qChipText, numQuestions === n && styles.qChipTextActive]}>{n}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <TouchableOpacity
             style={styles.scanButton}
             onPress={() => hasPermission ? setIsScanning(true) : requestPermission()}
           >
@@ -234,11 +268,6 @@ export default function ExampleApp() {
       {warpedImage && (
         <View style={styles.warpedContainer}>
           <Text style={styles.warpedTitle}>Gabarito detectado</Text>
-          {bubbleCount > 0 && (
-            <Text style={styles.bubbleCountText}>
-              {bubbleCount} alternativas detectadas
-            </Text>
-          )}
           <Image
             source={{ uri: warpedImage }}
             style={styles.warpedImage}
@@ -252,7 +281,7 @@ export default function ExampleApp() {
               setWarpedImage(null);
               setLiveAnchors([]);
               setResults(null);
-              setBubbleCount(0);
+              setAnswers({});
             }}
           >
             <Text style={styles.repeatButtonText}>Repetir</Text>
@@ -293,6 +322,7 @@ export default function ExampleApp() {
           setIsCaptured(false);
           setWarpedImage(null);
           setResults(null);
+          setAnswers({});
           setIsScanning(false);
           setTorch('off');
         }}
@@ -510,8 +540,8 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    height: '45%',
-    backgroundColor: 'rgba(0,0,0,0.85)',
+    height: '52%',
+    backgroundColor: 'rgba(0,0,0,0.90)',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     padding: 10,
@@ -524,16 +554,79 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 14,
     letterSpacing: 0.5,
-  },
-  bubbleCountText: {
-    color: '#ffffffaa',
-    fontSize: 11,
     marginBottom: 6,
+  },
+  captureRow: {
+    flex: 1,
+    flexDirection: 'row',
+    width: '100%',
+    gap: 8,
   },
   warpedImage: {
     flex: 1,
     width: '100%',
     borderRadius: 8,
+  },
+  answersScroll: {
+    width: 110,
+  },
+  answersGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  answerCell: {
+    width: 48,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 6,
+    padding: 4,
+    alignItems: 'center',
+  },
+  answerCellQ: {
+    color: '#ffffff66',
+    fontSize: 10,
+  },
+  answerCellA: {
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  answerCellFilled: {
+    color: '#34c759',
+  },
+  answerCellEmpty: {
+    color: '#ffffff33',
+  },
+  qSelectorLabel: {
+    fontSize: 14,
+    color: '#86868b',
+    marginBottom: 10,
+    marginTop: 10,
+  },
+  qSelectorRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 30,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+  },
+  qChip: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#86868b',
+  },
+  qChipActive: {
+    backgroundColor: '#0071e3',
+    borderColor: '#0071e3',
+  },
+  qChipText: {
+    fontSize: 16,
+    color: '#86868b',
+  },
+  qChipTextActive: {
+    color: '#fff',
+    fontWeight: '600',
   },
   stabilityContainer: {
     position: 'absolute',

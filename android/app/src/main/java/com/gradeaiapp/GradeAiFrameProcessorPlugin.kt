@@ -17,10 +17,11 @@ class GradeAiFrameProcessorPlugin(proxy: VisionCameraProxy, options: Map<String,
   }
 
   private external fun nativeScanGrade(
-    frameBuffer: ByteBuffer, 
-    width: Int, 
-    height: Int, 
-    rowStride: Int
+    frameBuffer: ByteBuffer,
+    width: Int,
+    height: Int,
+    rowStride: Int,
+    numQuestions: Int
   ): Map<String, Any>?
 
   override fun callback(frame: Frame, params: Map<String, Any>?): Any? {
@@ -33,8 +34,9 @@ class GradeAiFrameProcessorPlugin(proxy: VisionCameraProxy, options: Map<String,
         val width = imageProxy.width
         val height = imageProxy.height
         val rowStride = planes[0].rowStride
+        val numQuestions = (params?.get("numQuestions") as? Number)?.toInt() ?: 10
 
-        return nativeScanGrade(buffer, width, height, rowStride)
+        return nativeScanGrade(buffer, width, height, rowStride, numQuestions)
     } catch (e: Exception) {
         Log.e("GradeAiNative", "Erro no Frame Processor: ${e.message}")
         return null

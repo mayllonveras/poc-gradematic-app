@@ -17,7 +17,8 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         jobject byteBuffer,
         jint width,
         jint height,
-        jint rowStride) {
+        jint rowStride,
+        jint numQuestions) {
     
     if (byteBuffer == nullptr) return nullptr;
     void* bufferAddr = env->GetDirectBufferAddress(byteBuffer);
@@ -139,6 +140,11 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                     int outH = (int)std::min(std::max(h1, h2), 800.0);
 
                     if (outW > 20 && outH > 20) {
+                        // Adiciona margem para não cortar conteúdo próximo aos marcadores
+                        int pad = (int)(std::min(outW, outH) * 0.08f);
+                        int totalW = outW + 2 * pad;
+                        int totalH = outH + 2 * pad;
+
                         std::vector<cv::Point2f> srcPts = {
                             cv::Point2f(bestTL.x, bestTL.y),
                             cv::Point2f(bestTR.x, bestTR.y),
@@ -146,55 +152,86 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                             cv::Point2f(bestBL.x, bestBL.y)
                         };
                         std::vector<cv::Point2f> dstPts = {
-                            cv::Point2f(0, 0),
-                            cv::Point2f(outW - 1, 0),
-                            cv::Point2f(outW - 1, outH - 1),
-                            cv::Point2f(0, outH - 1)
+                            cv::Point2f(pad, pad),
+                            cv::Point2f(pad + outW - 1, pad),
+                            cv::Point2f(pad + outW - 1, pad + outH - 1),
+                            cv::Point2f(pad, pad + outH - 1)
                         };
                         cv::Mat M = cv::getPerspectiveTransform(srcPts, dstPts);
                         cv::Mat warped, warpedUpright;
-                        cv::warpPerspective(small, warped, M, cv::Size(outW, outH));
+                        cv::warpPerspective(small, warped, M, cv::Size(totalW, totalH));
                         cv::rotate(warped, warpedUpright, cv::ROTATE_90_CLOCKWISE);
 
-                        // Detectar bolhas (alternativas) na imagem corrigida
-                        double wImg = (double)warpedUpright.cols;
-                        double hImg = (double)warpedUpright.rows;
-                        double totalImgArea = wImg * hImg;
-                        double minBubArea = totalImgArea * 0.0003;
-                        double maxBubArea = totalImgArea * 0.006;
+                        // Grade OMR: divide a imagem em células e amostra intensidade
+                        int nQ = (numQuestions > 0) ? (int)numQuestions : 10;
+                        int numRows = (nQ + 1) / 2; // ceil(nQ/2)
 
-                        cv::Mat wBlur, wThresh;
-                        cv::GaussianBlur(warpedUpright, wBlur, cv::Size(5, 5), 0);
-                        cv::adaptiveThreshold(wBlur, wThresh, 255,
-                            cv::ADAPTIVE_THRESH_GAUSSIAN_C, cv::THRESH_BINARY_INV, 15, 4);
+                        // ── CALIBRAÇÃO DA GRADE ──────────────────────────────
+                        // Margens (0.0–1.0): aumentar afasta a grade da borda
+                        double marginLeft   = 0.10; // aumentar → grade vai para direita
+                        double marginRight  = 0.10; // aumentar → grade vai para esquerda
+                        double marginTop    = 0.10; // aumentar → grade desce
+                        double marginBottom = 0.04; // aumentar → grade sobe
 
-                        std::vector<std::vector<cv::Point>> bCont;
-                        cv::findContours(wThresh, bCont, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+                        // Espaço entre as duas colunas de questões (0.0–0.5)
+                        double colGapFrac   = 0.20; // aumentar → mais espaço entre colunas
+
+                        // Compressão vertical (0.0–1.0): diminuir → linhas mais próximas
+                        double vertScale    = 0.85; // ex: 0.75 = usa 75% da altura disponível
+
+                        // Espaçamento entre centros das bolhas dentro da coluna
+                        double hSpreadFrac  = 1.15; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
+
+                        // Tamanho dos círculos em relação à célula (0.0–1.0)
+                        double circleHFrac  = 0.8; // fração da largura da célula  (diminuir → mais espaço horizontal)
+                        double circleVFrac  = 0.8; // fração da altura da célula   (diminuir → círculos menores)
+                        // ─────────────────────────────────────────────────────
+
+                        int gx0 = (int)(warpedUpright.cols * marginLeft);
+                        int gy0 = (int)(warpedUpright.rows * marginTop);
+                        int gx1 = warpedUpright.cols - (int)(warpedUpright.cols * marginRight);
+                        int gy1 = warpedUpright.rows - (int)(warpedUpright.rows * marginBottom);
+                        int gridW = gx1 - gx0;
+                        int gridH = gy1 - gy0;
+                        int colGap = (int)(gridW * colGapFrac);
+                        int colW   = (gridW - colGap) / 2;
+                        int cellW     = colW / 5;
+                        int spreadCellW = (int)(cellW * hSpreadFrac); // espaçamento real entre centros
+                        int usedH  = (int)(gridH * vertScale);
+                        int vOff   = (gridH - usedH) / 2;
+                        int cellH  = usedH / numRows;
+                        int sw = std::max(4, (int)(cellW * circleHFrac));
+                        int sh = std::max(4, (int)(cellH * circleVFrac));
+                        int colStart[2] = { gx0, gx0 + colW + colGap };
 
                         cv::Mat warpedAnnotated;
                         cv::cvtColor(warpedUpright, warpedAnnotated, cv::COLOR_GRAY2BGR);
 
-                        for (const auto& bc : bCont) {
-                            double area = cv::contourArea(bc);
-                            if (area < minBubArea || area > maxBubArea) continue;
-                            double peri = cv::arcLength(bc, true);
-                            if (peri <= 0) continue;
-                            double circ = 4.0 * M_PI * area / (peri * peri);
-                            if (circ < 0.65) continue;
-                            cv::Rect br = cv::boundingRect(bc);
-                            double ar = (double)br.width / br.height;
-                            if (ar < 0.5 || ar > 2.0) continue;
+                        // Bordas de cada coluna (debug)
+                        cv::rectangle(warpedAnnotated,
+                            cv::Point(colStart[0], gy0 + vOff), cv::Point(colStart[0] + colW, gy0 + vOff + usedH),
+                            cv::Scalar(0, 255, 0), 1);
+                        cv::rectangle(warpedAnnotated,
+                            cv::Point(colStart[1], gy0 + vOff), cv::Point(colStart[1] + colW, gy0 + vOff + usedH),
+                            cv::Scalar(0, 255, 0), 1);
 
-                            cv::Moments bm = cv::moments(bc);
-                            if (bm.m00 > 0) {
-                                double cx = bm.m10 / bm.m00;
-                                double cy = bm.m01 / bm.m00;
-                                double r = std::sqrt(area / M_PI);
-                                bubbleData.push_back(cx / wImg);
-                                bubbleData.push_back(cy / hImg);
-                                bubbleData.push_back(r / std::max(wImg, hImg));
-                                cv::circle(warpedAnnotated, cv::Point((int)cx, (int)cy),
-                                    (int)r, cv::Scalar(0, 120, 255), 2);
+                        for (int colGroup = 0; colGroup < 2; colGroup++) {
+                            for (int row = 0; row < numRows; row++) {
+                                int qNum = colGroup * numRows + row + 1;
+                                if (qNum > nQ) break;
+                                for (int alt = 0; alt < 5; alt++) {
+                                    int cx = colStart[colGroup] + alt * spreadCellW + spreadCellW / 2;
+                                    int cy = gy0 + vOff + row * cellH + cellH / 2;
+                                    cv::Rect sr(cx - sw/2, cy - sh/2, sw, sh);
+                                    sr &= cv::Rect(0, 0, warpedUpright.cols, warpedUpright.rows);
+                                    double avg = cv::mean(warpedUpright(sr))[0];
+                                    bubbleData.push_back((double)qNum);
+                                    bubbleData.push_back((double)alt);
+                                    bubbleData.push_back(avg / 255.0);
+                                    // Modo calibração: todos os contornos em ciano
+                                    int r = std::min(sw, sh) / 2;
+                                    cv::circle(warpedAnnotated, cv::Point(cx, cy), r, cv::Scalar(255, 255, 0), 2);
+                                }
                             }
                         }
 
