@@ -149,7 +149,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         cv::Mat M = cv::getPerspectiveTransform(srcPts, dstPts);
                         cv::Mat warped, warpedUpright;
                         cv::warpPerspective(small, warped, M, cv::Size(outW, outH));
-                        cv::rotate(warped, warpedUpright, cv::ROTATE_90_COUNTERCLOCKWISE);
+                        cv::rotate(warped, warpedUpright, cv::ROTATE_90_CLOCKWISE);
                         cv::imencode(".jpg", warpedUpright, warpedBuf, {cv::IMWRITE_JPEG_QUALITY, 88});
                         lastWarpTime = now_ms;
                     }
