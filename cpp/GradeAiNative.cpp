@@ -47,7 +47,8 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         cv::Mat debugMat = cv::Mat::zeros(thresh.size(), CV_8UC3);
         
         std::vector<cv::Point> candidates;
-        double minArea = (small.cols * small.rows) * 0.0001; 
+        std::vector<std::vector<cv::Point>> candidateApprox;
+        double minArea = (small.cols * small.rows) * 0.0001;
 
         for (const auto& contour : contours) {
             double area = cv::contourArea(contour);
@@ -76,6 +77,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         if (m.m00 > 0) {
                             cv::Point center(m.m10/m.m00, m.m01/m.m00);
                             candidates.push_back(center);
+                            candidateApprox.push_back(approx);
 
                             std::vector<std::vector<cv::Point>> drawCand = {approx};
                             cv::drawContours(debugMat, drawCand, -1, cv::Scalar(0, 200, 0), 2);
@@ -103,24 +105,32 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
 
         if (candidates.size() >= 4) {
             cv::Point tl(0, 0), tr(small.cols, 0), br(small.cols, small.rows), bl(0, small.rows);
-            cv::Point bestTL, bestTR, bestBR, bestBL;
+            int idxTL = 0, idxTR = 0, idxBR = 0, idxBL = 0;
             double dTL = 1e9, dTR = 1e9, dBR = 1e9, dBL = 1e9;
 
-            for (const auto& p : candidates) {
-                double dist = cv::norm(p - tl); if (dist < dTL) { dTL = dist; bestTL = p; }
-                dist = cv::norm(p - tr); if (dist < dTR) { dTR = dist; bestTR = p; }
-                dist = cv::norm(p - br); if (dist < dBR) { dBR = dist; bestBR = p; }
-                dist = cv::norm(p - bl); if (dist < dBL) { dBL = dist; bestBL = p; }
+            for (int i = 0; i < (int)candidates.size(); i++) {
+                const auto& p = candidates[i];
+                double dist;
+                dist = cv::norm(p - tl); if (dist < dTL) { dTL = dist; idxTL = i; }
+                dist = cv::norm(p - tr); if (dist < dTR) { dTR = dist; idxTR = i; }
+                dist = cv::norm(p - br); if (dist < dBR) { dBR = dist; idxBR = i; }
+                dist = cv::norm(p - bl); if (dist < dBL) { dBL = dist; idxBL = i; }
             }
 
-            double topWidth    = cv::norm(bestTL - bestTR);
-            double bottomWidth = cv::norm(bestBL - bestBR);
-            double leftHeight  = cv::norm(bestTL - bestBL);
-            double rightHeight = cv::norm(bestTR - bestBR);
+            // Centroides para validação de distância e display
+            cv::Point centTL = candidates[idxTL];
+            cv::Point centTR = candidates[idxTR];
+            cv::Point centBR = candidates[idxBR];
+            cv::Point centBL = candidates[idxBL];
+
+            double topWidth    = cv::norm(centTL - centTR);
+            double bottomWidth = cv::norm(centBL - centBR);
+            double leftHeight  = cv::norm(centTL - centBL);
+            double rightHeight = cv::norm(centTR - centBR);
             double minExpectedWidth = small.cols * 0.2;
             double minExpectedHeight = small.rows * 0.2;
 
-            std::vector<cv::Point> quad = {bestTL, bestTR, bestBR, bestBL};
+            std::vector<cv::Point> quad = {centTL, centTR, centBR, centBL};
             double quadArea = cv::contourArea(quad);
 
             bool cornersDistinct = (topWidth > minExpectedWidth && leftHeight > minExpectedHeight &&
@@ -133,31 +143,49 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                 std::vector<std::vector<cv::Point>> drawQuad = {quad};
                 cv::drawContours(debugMat, drawQuad, -1, cv::Scalar(0, 255, 0), 4);
 
-                finalAnchors.push_back((double)bestTL.x / scale); finalAnchors.push_back((double)bestTL.y / scale);
-                finalAnchors.push_back((double)bestTR.x / scale); finalAnchors.push_back((double)bestTR.y / scale);
-                finalAnchors.push_back((double)bestBR.x / scale); finalAnchors.push_back((double)bestBR.y / scale);
-                finalAnchors.push_back((double)bestBL.x / scale); finalAnchors.push_back((double)bestBL.y / scale);
+                // Anchors para o JS usam centroides (para display dos pontos na tela)
+                finalAnchors.push_back((double)centTL.x / scale); finalAnchors.push_back((double)centTL.y / scale);
+                finalAnchors.push_back((double)centTR.x / scale); finalAnchors.push_back((double)centTR.y / scale);
+                finalAnchors.push_back((double)centBR.x / scale); finalAnchors.push_back((double)centBR.y / scale);
+                finalAnchors.push_back((double)centBL.x / scale); finalAnchors.push_back((double)centBL.y / scale);
 
                 // Perspectiva: só gera após estabilização
                 if (isGabaritoFound && now_ms - lastWarpTimeGlobal > 300) {
-                    double w1 = cv::norm(cv::Point2f(bestBR.x, bestBR.y) - cv::Point2f(bestBL.x, bestBL.y));
-                    double w2 = cv::norm(cv::Point2f(bestTR.x, bestTR.y) - cv::Point2f(bestTL.x, bestTL.y));
-                    double h1 = cv::norm(cv::Point2f(bestTR.x, bestTR.y) - cv::Point2f(bestBR.x, bestBR.y));
-                    double h2 = cv::norm(cv::Point2f(bestTL.x, bestTL.y) - cv::Point2f(bestBL.x, bestBL.y));
+                    // Canto interno = vértice do marcador mais próximo do centro da imagem.
+                    // Usar o canto interno elimina o offset sistemático entre o centroide
+                    // do marcador e a borda real do conteúdo do gabarito.
+                    cv::Point imageCenter(small.cols / 2, small.rows / 2);
+                    auto innerCorner = [&](int idx) -> cv::Point {
+                        const auto& verts = candidateApprox[idx];
+                        return *std::min_element(verts.begin(), verts.end(),
+                            [&](const cv::Point& a, const cv::Point& b) {
+                                int dax = a.x - imageCenter.x, day = a.y - imageCenter.y;
+                                int dbx = b.x - imageCenter.x, dby = b.y - imageCenter.y;
+                                return (dax*dax + day*day) < (dbx*dbx + dby*dby);
+                            });
+                    };
+                    cv::Point warpTL = innerCorner(idxTL);
+                    cv::Point warpTR = innerCorner(idxTR);
+                    cv::Point warpBR = innerCorner(idxBR);
+                    cv::Point warpBL = innerCorner(idxBL);
+
+                    double w1 = cv::norm(cv::Point2f(warpBR.x, warpBR.y) - cv::Point2f(warpBL.x, warpBL.y));
+                    double w2 = cv::norm(cv::Point2f(warpTR.x, warpTR.y) - cv::Point2f(warpTL.x, warpTL.y));
+                    double h1 = cv::norm(cv::Point2f(warpTR.x, warpTR.y) - cv::Point2f(warpBR.x, warpBR.y));
+                    double h2 = cv::norm(cv::Point2f(warpTL.x, warpTL.y) - cv::Point2f(warpBL.x, warpBL.y));
                     int outW = (int)std::min(std::max(w1, w2), 600.0);
                     int outH = (int)std::min(std::max(h1, h2), 800.0);
 
                     if (outW > 20 && outH > 20) {
-                        // Adiciona margem para não cortar conteúdo próximo aos marcadores
+                        // pad mantém o offset da calibração da grade (marginLeft/Top)
                         int pad = (int)(std::min(outW, outH) * 0.08f);
                         int totalW = outW + 2 * pad;
                         int totalH = outH + 2 * pad;
-
                         std::vector<cv::Point2f> srcPts = {
-                            cv::Point2f(bestTL.x, bestTL.y),
-                            cv::Point2f(bestTR.x, bestTR.y),
-                            cv::Point2f(bestBR.x, bestBR.y),
-                            cv::Point2f(bestBL.x, bestBL.y)
+                            cv::Point2f(warpTL.x, warpTL.y),
+                            cv::Point2f(warpTR.x, warpTR.y),
+                            cv::Point2f(warpBR.x, warpBR.y),
+                            cv::Point2f(warpBL.x, warpBL.y)
                         };
                         std::vector<cv::Point2f> dstPts = {
                             cv::Point2f(pad, pad),
@@ -176,9 +204,9 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
 
                         // ── CALIBRAÇÃO DA GRADE ──────────────────────────────
                         // Margens (0.0–1.0): aumentar afasta a grade da borda
-                        double marginLeft   = 0.10; // aumentar → grade vai para direita
-                        double marginRight  = 0.10; // aumentar → grade vai para esquerda
-                        double marginTop    = 0.10; // aumentar → grade desce
+                        double marginLeft   = 0.07; // aumentar → grade vai para direita
+                        double marginRight  = 0.07; // aumentar → grade vai para esquerda
+                        double marginTop    = 0.03; // aumentar → grade desce
                         double marginBottom = 0.04; // aumentar → grade sobe
 
                         // Espaço entre as duas colunas de questões (0.0–0.5)
