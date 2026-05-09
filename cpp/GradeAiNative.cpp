@@ -206,7 +206,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         // Margens (0.0–1.0): aumentar afasta a grade da borda
                         double marginLeft   = 0.07; // aumentar → grade vai para direita
                         double marginRight  = 0.07; // aumentar → grade vai para esquerda
-                        double marginTop    = 0.03; // aumentar → grade desce
+                        double marginTop    = 0.11; // aumentar → grade desce
                         double marginBottom = 0.04; // aumentar → grade sobe
 
                         // Espaço entre as duas colunas de questões (0.0–0.5)
@@ -234,7 +234,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         int cellW     = colW / 5;
                         int spreadCellW = (int)(cellW * hSpreadFrac); // espaçamento real entre centros
                         int usedH  = (int)(gridH * vertScale);
-                        int vOff   = (gridH - usedH) / 2;
+                        int vOff   = 0;
                         int cellH  = usedH / numRows;
                         int sw = std::max(4, (int)(cellW * circleHFrac));
                         int sh = std::max(4, (int)(cellH * circleVFrac));
