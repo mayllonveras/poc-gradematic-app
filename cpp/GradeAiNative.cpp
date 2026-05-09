@@ -18,7 +18,8 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         jint width,
         jint height,
         jint rowStride,
-        jint numQuestions) {
+        jint numQuestions,
+        jint scanSession) {
     
     if (byteBuffer == nullptr) return nullptr;
     void* bufferAddr = env->GetDirectBufferAddress(byteBuffer);
@@ -90,7 +91,15 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         std::vector<uchar> warpedBuf;
         bool isGabaritoFound = false;
         static int stabilityCount = 0;
+        static int lastScanSession = -1;
+        static long long lastWarpTimeGlobal = 0;
         static const int STABILITY_THRESHOLD = 20;
+
+        if ((int)scanSession != lastScanSession) {
+            stabilityCount = 0;
+            lastWarpTimeGlobal = 0;
+            lastScanSession = (int)scanSession;
+        }
 
         if (candidates.size() >= 4) {
             cv::Point tl(0, 0), tr(small.cols, 0), br(small.cols, small.rows), bl(0, small.rows);
@@ -130,8 +139,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                 finalAnchors.push_back((double)bestBL.x / scale); finalAnchors.push_back((double)bestBL.y / scale);
 
                 // Perspectiva: só gera após estabilização
-                static long long lastWarpTime = 0;
-                if (isGabaritoFound && now_ms - lastWarpTime > 300) {
+                if (isGabaritoFound && now_ms - lastWarpTimeGlobal > 300) {
                     double w1 = cv::norm(cv::Point2f(bestBR.x, bestBR.y) - cv::Point2f(bestBL.x, bestBL.y));
                     double w2 = cv::norm(cv::Point2f(bestTR.x, bestTR.y) - cv::Point2f(bestTL.x, bestTL.y));
                     double h1 = cv::norm(cv::Point2f(bestTR.x, bestTR.y) - cv::Point2f(bestBR.x, bestBR.y));
@@ -180,11 +188,11 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double vertScale    = 0.85; // ex: 0.75 = usa 75% da altura disponível
 
                         // Espaçamento entre centros das bolhas dentro da coluna
-                        double hSpreadFrac  = 1.19; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
+                        double hSpreadFrac  = 1.17; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
 
                         // Tamanho dos círculos em relação à célula (0.0–1.0)
-                        double circleHFrac  = 0.95; // fração da largura da célula  (diminuir → mais espaço horizontal)
-                        double circleVFrac  = 0.95; // fração da altura da célula   (diminuir → círculos menores)
+                        double circleHFrac  = 1; // fração da largura da célula  (diminuir → mais espaço horizontal)
+                        double circleVFrac  = 1; // fração da altura da célula   (diminuir → círculos menores)
                         // ─────────────────────────────────────────────────────
 
                         int gx0 = (int)(warpedUpright.cols * marginLeft);
@@ -259,7 +267,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         }
 
                         cv::imencode(".jpg", warpedAnnotated, warpedBuf, {cv::IMWRITE_JPEG_QUALITY, 88});
-                        lastWarpTime = now_ms;
+                        lastWarpTimeGlobal = now_ms;
                     }
                 }
             }

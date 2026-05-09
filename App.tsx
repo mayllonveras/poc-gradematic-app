@@ -33,6 +33,7 @@ export default function ExampleApp() {
   const [stabilityProgress, setStabilityProgress] = useState(0);
   const [topMarkersFound, setTopMarkersFound] = useState(false);
   const [numQuestions, setNumQuestions] = useState(10);
+  const [scanSession, setScanSession] = useState(0);
   const warpedTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   const isCapturedRef = React.useRef(false);
   
@@ -146,13 +147,13 @@ export default function ExampleApp() {
       'worklet';
       try {
         if (plugin == null) return;
-        const result = plugin.call(frame, { numQuestions }) as unknown as GradeAiResult;
+        const result = plugin.call(frame, { numQuestions, scanSession }) as unknown as GradeAiResult;
         updateResults(result);
       } catch (e: any) {
         console.error('Frame Processor Error:', e.toString());
       }
     });
-  }, [plugin, updateResults, numQuestions]);
+  }, [plugin, updateResults, numQuestions, scanSession]);
 
   // Função para escalar as coordenadas da imagem para a tela
   const getScaledPoint = (point: Point) => {
@@ -282,6 +283,7 @@ export default function ExampleApp() {
               setLiveAnchors([]);
               setResults(null);
               setAnswers({});
+              setScanSession(s => s + 1);
             }}
           >
             <Text style={styles.repeatButtonText}>Repetir</Text>
@@ -323,6 +325,7 @@ export default function ExampleApp() {
           setWarpedImage(null);
           setResults(null);
           setAnswers({});
+          setScanSession(s => s + 1);
           setIsScanning(false);
           setTorch('off');
         }}
