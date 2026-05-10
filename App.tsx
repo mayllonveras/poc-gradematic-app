@@ -120,7 +120,8 @@ export default function ExampleApp() {
           
           if (byQ[q]) {
             const darkest = byQ[q].reduce((a, b) => a.intensity < b.intensity ? a : b);
-            if (darkest.intensity < 0.43) {
+            // Relaxado de 0.43 para 0.60 para alinhar com o motor C++ (160/255)
+            if (darkest.intensity < 0.60) {
               student = ALTS[darkest.alt];
             }
           }
@@ -354,7 +355,7 @@ export default function ExampleApp() {
                   result.isRight ? styles.answerCellRight : styles.answerCellWrong
                 ]}
               >
-                <Text style={styles.answerCellQ}>{q}</Text>
+                <Text style={styles.answerCellQ}>Q{q}</Text>
                 <Text style={[styles.answerCellA, result.isRight ? styles.textRight : styles.textWrong]}>
                   {result.student || '-'}
                 </Text>
