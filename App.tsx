@@ -1,15 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { StyleSheet, Text, View, Linking, TouchableOpacity, SafeAreaView, ScrollView, useWindowDimensions, Image } from 'react-native';
+import { StyleSheet, Text, View, Linking, TouchableOpacity, SafeAreaView, ScrollView, useWindowDimensions, Image, Dimensions } from 'react-native';
 import { Camera, useCameraDevice, useFrameProcessor, VisionCameraProxy, runAtTargetFps, useCodeScanner } from 'react-native-vision-camera';
 import { Worklets } from 'react-native-worklets-core';
 import { decryptAndParseQR, QRPayload } from './src/utils/qrPayload';
+
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 interface Point {
   x: number;
   y: number;
 }
 
-type ScanMode = 'idle' | 'qr' | 'grade';
+type ScanMode = 'idle' | 'qr' | 'grade' | 'verify' | 'result';
 
 interface GradeAiResult {
   detected: boolean;
@@ -92,6 +94,10 @@ export default function ExampleApp() {
       setIsCaptured(true);
       if (warpedTimeoutRef.current) clearTimeout(warpedTimeoutRef.current);
       setWarpedImage(`data:image/jpeg;base64,${data.warpedImageBase64}`);
+      
+      Worklets.createRunOnJS(() => {
+        setScanMode('verify');
+      })();
 
       if (data.bubbles && data.bubbles.length >= 3 && qrData) {
         const ALTS = ['A', 'B', 'C', 'D', 'E'];
@@ -278,6 +284,106 @@ export default function ExampleApp() {
           <Text style={styles.backButtonText}>Voltar</Text>
         </TouchableOpacity>
       </View>
+    );
+  }
+
+  if (scanMode === 'verify' && warpedImage) {
+    return (
+      <View style={styles.fullscreenVerify}>
+        <Text style={styles.verifyTitle}>Verifique a Captura</Text>
+        <Text style={styles.verifySubtitle}>Certifique-se de que as marcações laranja estão corretas</Text>
+        <View style={styles.fullImageContainer}>
+          <Image source={{ uri: warpedImage }} style={styles.fullWarpedImage} resizeMode="contain" />
+        </View>
+        <View style={styles.verifyActions}>
+          <TouchableOpacity 
+            style={[styles.verifyButton, styles.buttonRepeat]} 
+            onPress={() => {
+              isCapturedRef.current = false;
+              setIsCaptured(false);
+              setWarpedImage(null);
+              setLiveAnchors([]);
+              setResults(null);
+              setAnswers({});
+              setScore(0);
+              setScanSession(s => s + 1);
+              setScanMode('grade');
+            }}
+          >
+            <Text style={styles.verifyButtonText}>Repetir</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.verifyButton, styles.buttonConfirm]} 
+            onPress={() => setScanMode('result')}
+          >
+            <Text style={styles.verifyButtonText}>Confirmar</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  if (scanMode === 'result' && warpedImage) {
+    return (
+      <SafeAreaView style={styles.fullscreenResult}>
+        <View style={styles.resultHeader}>
+          <Text style={styles.resultTitle}>Resultado da Correção</Text>
+          <View style={styles.bigScoreBadge}>
+            <Text style={styles.bigScoreText}>{score}</Text>
+            <Text style={styles.bigScoreTotal}>/ {qrData?.qtdQuestoes}</Text>
+          </View>
+        </View>
+
+        <View style={styles.resultInfoRow}>
+          <Text style={styles.resultInfoText}>Prova: {qrData?.idProva}</Text>
+          <Text style={styles.resultInfoText}>Tipo: {qrData?.tipoProva}</Text>
+          <Text style={styles.resultInfoText}>Aluno: {qrData?.idAluno || 'N/A'}</Text>
+        </View>
+
+        <ScrollView style={styles.resultContent} showsVerticalScrollIndicator={false}>
+          <View style={styles.resultImageWrapper}>
+             <Image source={{ uri: warpedImage }} style={styles.resultThumbnail} resizeMode="contain" />
+          </View>
+
+          <View style={styles.fullAnswersGrid}>
+            {Object.entries(answers).map(([q, result]) => (
+              <View 
+                key={q} 
+                style={[
+                  styles.fullAnswerCell, 
+                  result.isRight ? styles.answerCellRight : styles.answerCellWrong
+                ]}
+              >
+                <Text style={styles.answerCellQ}>{q}</Text>
+                <Text style={[styles.answerCellA, result.isRight ? styles.textRight : styles.textWrong]}>
+                  {result.student || '-'}
+                </Text>
+                {!result.isRight && (
+                  <Text style={styles.answerCellCorrect}>({result.correct})</Text>
+                )}
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+
+        <TouchableOpacity 
+          style={styles.doneButton}
+          onPress={() => {
+            isCapturedRef.current = false;
+            setIsCaptured(false);
+            setWarpedImage(null);
+            setResults(null);
+            setAnswers({});
+            setScanSession(s => s + 1);
+            setIsScanning(false);
+            setScanMode('idle');
+            setQrData(null);
+            setTorch('off');
+          }}
+        >
+          <Text style={styles.doneButtonText}>Concluir</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
     );
   }
 
@@ -709,6 +815,159 @@ const styles = StyleSheet.create({
   },
   answerCellEmpty: {
     color: '#ffffff33',
+  },
+  // Novas telas
+  fullscreenVerify: {
+    flex: 1,
+    backgroundColor: '#000',
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  verifyTitle: {
+    color: 'white',
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginTop: 40,
+  },
+  verifySubtitle: {
+    color: '#86868b',
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: 10,
+    marginBottom: 20,
+  },
+  fullImageContainer: {
+    flex: 1,
+    width: '100%',
+    backgroundColor: '#111',
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
+  fullWarpedImage: {
+    flex: 1,
+    width: '100%',
+  },
+  verifyActions: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 15,
+    marginTop: 20,
+    marginBottom: 30,
+  },
+  verifyButton: {
+    flex: 1,
+    paddingVertical: 15,
+    borderRadius: 15,
+    alignItems: 'center',
+  },
+  buttonRepeat: {
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  buttonConfirm: {
+    backgroundColor: '#34c759',
+  },
+  verifyButtonText: {
+    color: 'white',
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  fullscreenResult: {
+    flex: 1,
+    backgroundColor: '#f5f5f7',
+  },
+  resultHeader: {
+    padding: 20,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  resultTitle: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: '#1d1d1f',
+  },
+  bigScoreBadge: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    backgroundColor: '#0071e3',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 25,
+  },
+  bigScoreText: {
+    color: 'white',
+    fontSize: 32,
+    fontWeight: 'bold',
+  },
+  bigScoreTotal: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 18,
+    marginLeft: 5,
+  },
+  resultInfoRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 20,
+    gap: 15,
+    marginBottom: 20,
+  },
+  resultInfoText: {
+    color: '#86868b',
+    fontSize: 14,
+    backgroundColor: 'white',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  resultContent: {
+    flex: 1,
+    paddingHorizontal: 20,
+  },
+  resultImageWrapper: {
+    width: '100%',
+    height: 250,
+    backgroundColor: '#000',
+    borderRadius: 20,
+    marginBottom: 20,
+    overflow: 'hidden',
+  },
+  resultThumbnail: {
+    flex: 1,
+    width: '100%',
+  },
+  fullAnswersGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingBottom: 40,
+  },
+  fullAnswerCell: {
+    width: (SCREEN_WIDTH - 40 - 24) / 4, // 4 colunas
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'white',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+  },
+  doneButton: {
+    margin: 20,
+    backgroundColor: '#1d1d1f',
+    paddingVertical: 18,
+    borderRadius: 20,
+    alignItems: 'center',
+  },
+  doneButtonText: {
+    color: 'white',
+    fontSize: 18,
+    fontWeight: 'bold',
   },
   stabilityContainer: {
     position: 'absolute',
