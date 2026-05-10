@@ -355,7 +355,7 @@ export default function ExampleApp() {
                   result.isRight ? styles.answerCellRight : styles.answerCellWrong
                 ]}
               >
-                <Text style={styles.answerCellQ}>Q{q}</Text>
+                <Text style={styles.answerCellQResult}>Q{q}</Text>
                 <Text style={[styles.answerCellA, result.isRight ? styles.textRight : styles.textWrong]}>
                   {result.student || '-'}
                 </Text>
@@ -791,6 +791,13 @@ const styles = StyleSheet.create({
     color: '#ffffff66',
     fontSize: 11,
     width: 20,
+  },
+  answerCellQResult: {
+    color: '#86868b',
+    fontSize: 11,
+    width: 35,
+    marginLeft: 4,
+    fontWeight: '500',
   },
   answerCellA: {
     fontSize: 16,
