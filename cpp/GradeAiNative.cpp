@@ -206,7 +206,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         // Margens (0.0–1.0): aumentar afasta a grade da borda
                         double marginLeft   = 0.07; // aumentar → grade vai para direita
                         double marginRight  = 0.07; // aumentar → grade vai para esquerda
-                        double marginTop    = 0.11; // aumentar → grade desce
+                        double marginTop    = 0.13; // aumentar → grade desce
                         double marginBottom = 0.04; // aumentar → grade sobe
 
                         // Espaço entre as duas colunas de questões (0.0–0.5)
@@ -219,8 +219,8 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double hSpreadFrac  = 1.17; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
 
                         // Tamanho dos círculos em relação à célula (0.0–1.0)
-                        double circleHFrac  = 1; // fração da largura da célula  (diminuir → mais espaço horizontal)
-                        double circleVFrac  = 1; // fração da altura da célula   (diminuir → círculos menores)
+                        double circleHFrac  = 0.85; // fração da largura da célula  (diminuir → mais espaço horizontal)
+                        double circleVFrac  = 0.85; // fração da altura da célula   (diminuir → círculos menores)
                         // ─────────────────────────────────────────────────────
 
                         int gx0 = (int)(warpedUpright.cols * marginLeft);

@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { StyleSheet, Text, View, Linking, TouchableOpacity, SafeAreaView, ScrollView, useWindowDimensions, Image } from 'react-native';
-import { Camera, useCameraDevice, useFrameProcessor, VisionCameraProxy, runAtTargetFps } from 'react-native-vision-camera';
+import { Camera, useCameraDevice, useFrameProcessor, VisionCameraProxy, runAtTargetFps, useCodeScanner } from 'react-native-vision-camera';
 import { Worklets } from 'react-native-worklets-core';
+import { decryptAndParseQR, QRPayload } from './src/utils/qrPayload';
 
 interface Point {
   x: number;
   y: number;
 }
+
+type ScanMode = 'idle' | 'qr' | 'grade';
 
 interface GradeAiResult {
   detected: boolean;
@@ -21,6 +24,8 @@ interface GradeAiResult {
 
 export default function ExampleApp() {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const [scanMode, setScanMode] = useState<ScanMode>('idle');
+  const [qrData, setQrData] = useState<QRPayload | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [hasPermission, setHasPermission] = useState(false);
   const [torch, setTorch] = useState<'off' | 'on'>('off');
@@ -45,7 +50,29 @@ export default function ExampleApp() {
 
   const plugin = useMemo(() => VisionCameraProxy.initFrameProcessorPlugin('gradeAi', {}), []);
 
+  const updateQrData = Worklets.createRunOnJS((decrypted: QRPayload) => {
+    setQrData(decrypted);
+    setNumQuestions(decrypted.qtdQuestoes);
+    setScanMode('grade');
+  });
+
+  const codeScanner = useCodeScanner({
+    codeTypes: ['qr'],
+    onCodeScanned: (codes) => {
+      if (scanMode === 'qr' && codes.length > 0) {
+        const encrypted = codes[0].value;
+        if (encrypted) {
+          const decrypted = decryptAndParseQR(encrypted);
+          if (decrypted) {
+            updateQrData(decrypted);
+          }
+        }
+      }
+    }
+  });
+
   const updateResults = Worklets.createRunOnJS((data: any) => {
+// ... (rest of updateResults)
     if (!data) return;
 
     setResults(data);
@@ -136,6 +163,7 @@ export default function ExampleApp() {
     setHasPermission(status === 'granted');
     if (status === 'granted') {
       setIsScanning(true);
+      setScanMode('qr');
     } else {
       Linking.openSettings();
     }
@@ -143,6 +171,7 @@ export default function ExampleApp() {
 
   const frameProcessor = useFrameProcessor((frame) => {
     'worklet';
+    if (scanMode !== 'grade') return;
     runAtTargetFps(10, () => {
       'worklet';
       try {
@@ -153,7 +182,7 @@ export default function ExampleApp() {
         console.error('Frame Processor Error:', e.toString());
       }
     });
-  }, [plugin, updateResults, numQuestions, scanSession]);
+  }, [plugin, updateResults, numQuestions, scanSession, scanMode]);
 
   // Função para escalar as coordenadas da imagem para a tela
   const getScaledPoint = (point: Point) => {
@@ -201,7 +230,14 @@ export default function ExampleApp() {
 
           <TouchableOpacity
             style={styles.scanButton}
-            onPress={() => hasPermission ? setIsScanning(true) : requestPermission()}
+            onPress={() => {
+              if (hasPermission) {
+                setIsScanning(true);
+                setScanMode('qr');
+              } else {
+                requestPermission();
+              }
+            }}
           >
             <Text style={styles.scanButtonText}>Escanear gabarito</Text>
           </TouchableOpacity>
@@ -248,11 +284,12 @@ export default function ExampleApp() {
         device={device}
         isActive={!isCaptured}
         frameProcessor={frameProcessor}
+        codeScanner={codeScanner}
         torch={torch}
       />
       
       {/* Visualização das âncoras (pontos verdes) */}
-      {!isCaptured && liveAnchors.map((anchor, index) => {
+      {scanMode === 'grade' && !isCaptured && liveAnchors.map((anchor, index) => {
         const scaled = getScaledPoint(anchor);
         return (
           <View 
@@ -269,6 +306,10 @@ export default function ExampleApp() {
       {warpedImage && (
         <View style={styles.warpedContainer}>
           <Text style={styles.warpedTitle}>Gabarito detectado</Text>
+          <View style={styles.qrInfoMini}>
+            <Text style={styles.qrInfoMiniText}>Prova: {qrData?.idProva} ({qrData?.tipoProva})</Text>
+            <Text style={styles.qrInfoMiniText}>Questões: {qrData?.qtdQuestoes}</Text>
+          </View>
           <Image
             source={{ uri: warpedImage }}
             style={styles.warpedImage}
@@ -292,7 +333,7 @@ export default function ExampleApp() {
       )}
 
       {/* Guias e instruções apenas durante a captura */}
-      {!isCaptured && (
+      {!isCaptured && scanMode === 'grade' && (
         <>
           <View style={styles.guideContainer}>
             <View style={styles.guideBox} />
@@ -317,6 +358,13 @@ export default function ExampleApp() {
         </>
       )}
 
+      {scanMode === 'qr' && (
+        <View style={styles.qrGuideContainer}>
+          <View style={styles.qrGuideBox} />
+          <Text style={styles.qrGuideText}>Escaneie o QR Code da Prova</Text>
+        </View>
+      )}
+
       <TouchableOpacity 
         style={styles.closeButton}
         onPress={() => {
@@ -327,6 +375,8 @@ export default function ExampleApp() {
           setAnswers({});
           setScanSession(s => s + 1);
           setIsScanning(false);
+          setScanMode('idle');
+          setQrData(null);
           setTorch('off');
         }}
       >
@@ -340,31 +390,11 @@ export default function ExampleApp() {
         <Text style={styles.torchButtonText}>{torch === 'off' ? '🔦' : '💡'}</Text>
       </TouchableOpacity>
 
-
-      {/* Comentado temporariamente para não mostrar Gabarito Detectado prematuramente */}
-      {/* results && results.detected ? (
-        <View style={styles.resultsOverlay}>
-          <Text style={styles.resultsTitle}>Gabarito Detectado!</Text>
-          <ScrollView style={styles.resultsScroll}>
-            {results.answers && Object.entries(results.answers).map(([q, a]) => (
-              <View key={q} style={styles.answerRow}>
-                <Text style={styles.questionText}>Questão {q}:</Text>
-                <Text style={styles.answerText}>{a}</Text>
-              </View>
-            ))}
-          </ScrollView>
-          <TouchableOpacity 
-            style={styles.clearButton}
-            onPress={() => setResults(null)}
-          >
-            <Text style={styles.clearButtonText}>Limpar</Text>
-          </TouchableOpacity>
-        </View>
-      ) : ( */}
-        <View style={styles.overlay}>
-          <Text style={styles.overlayText}>Aponte para o gabarito</Text>
-        </View>
-      {/* ) */}
+      <View style={styles.overlay}>
+        <Text style={styles.overlayText}>
+          {scanMode === 'qr' ? 'Aponte para o QR Code' : 'Aponte para o gabarito'}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -715,5 +745,40 @@ const styles = StyleSheet.create({
     color: 'white',
     fontWeight: 'bold',
     fontSize: 16,
+  },
+  qrGuideContainer: {
+    position: 'absolute',
+    top: '30%',
+    alignSelf: 'center',
+    alignItems: 'center',
+    zIndex: 5,
+  },
+  qrGuideBox: {
+    width: 250,
+    height: 250,
+    borderWidth: 2,
+    borderColor: '#0071e3',
+    borderRadius: 20,
+    borderStyle: 'dashed',
+    backgroundColor: 'rgba(0, 113, 227, 0.1)',
+  },
+  qrGuideText: {
+    marginTop: 20,
+    color: 'white',
+    fontSize: 18,
+    fontWeight: 'bold',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  qrInfoMini: {
+    flexDirection: 'row',
+    gap: 15,
+    marginBottom: 10,
+  },
+  qrInfoMiniText: {
+    color: '#ffffffaa',
+    fontSize: 12,
   },
 });
