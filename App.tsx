@@ -34,7 +34,9 @@ export default function ExampleApp() {
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
   const [warpedImage, setWarpedImage] = useState<string | null>(null);
   const [isCaptured, setIsCaptured] = useState(false);
-  const [answers, setAnswers] = useState<{ [q: number]: string }>({});
+  const [answers, setAnswers] = useState<{ [q: number]: { student: string | null; correct: string; isRight: boolean } }>({});
+  const [score, setScore] = useState(0);
+
   const [stabilityProgress, setStabilityProgress] = useState(0);
   const [topMarkersFound, setTopMarkersFound] = useState(false);
   const [numQuestions, setNumQuestions] = useState(10);
@@ -91,7 +93,7 @@ export default function ExampleApp() {
       if (warpedTimeoutRef.current) clearTimeout(warpedTimeoutRef.current);
       setWarpedImage(`data:image/jpeg;base64,${data.warpedImageBase64}`);
 
-      if (data.bubbles && data.bubbles.length >= 3) {
+      if (data.bubbles && data.bubbles.length >= 3 && qrData) {
         const ALTS = ['A', 'B', 'C', 'D', 'E'];
         const byQ: { [q: number]: { alt: number; intensity: number }[] } = {};
         for (let i = 0; i < data.bubbles.length; i += 3) {
@@ -101,15 +103,30 @@ export default function ExampleApp() {
           if (!byQ[q]) byQ[q] = [];
           byQ[q].push({ alt, intensity });
         }
-        const parsed: { [q: number]: string } = {};
-        for (const qStr of Object.keys(byQ)) {
-          const q = parseInt(qStr);
-          const darkest = byQ[q].reduce((a, b) => a.intensity < b.intensity ? a : b);
-          if (darkest.intensity < 0.43) {
-            parsed[q] = ALTS[darkest.alt];
+
+        const parsed: { [q: number]: { student: string | null; correct: string; isRight: boolean } } = {};
+        let currentScore = 0;
+        const groundTruth = qrData.gabaritoReal;
+
+        for (let q = 1; q <= qrData.qtdQuestoes; q++) {
+          const correct = groundTruth[q - 1] || '?';
+          let student: string | null = null;
+          
+          if (byQ[q]) {
+            const darkest = byQ[q].reduce((a, b) => a.intensity < b.intensity ? a : b);
+            if (darkest.intensity < 0.43) {
+              student = ALTS[darkest.alt];
+            }
           }
+
+          const isRight = student === correct;
+          if (isRight) currentScore++;
+
+          parsed[q] = { student, correct, isRight };
         }
+
         setAnswers(parsed);
+        setScore(currentScore);
       }
     }
     
@@ -215,19 +232,6 @@ export default function ExampleApp() {
           <Text style={styles.title}>GradeAi</Text>
           <Text style={styles.subtitle}>Escaner de Gabaritos Inteligente</Text>
           
-          <Text style={styles.qSelectorLabel}>Número de questões</Text>
-          <View style={styles.qSelectorRow}>
-            {[8, 10, 15, 20, 25, 30].map(n => (
-              <TouchableOpacity
-                key={n}
-                style={[styles.qChip, numQuestions === n && styles.qChipActive]}
-                onPress={() => setNumQuestions(n)}
-              >
-                <Text style={[styles.qChipText, numQuestions === n && styles.qChipTextActive]}>{n}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
           <TouchableOpacity
             style={styles.scanButton}
             onPress={() => {
@@ -305,16 +309,48 @@ export default function ExampleApp() {
       {/* Gabarito corrigido com ajuste de perspectiva */}
       {warpedImage && (
         <View style={styles.warpedContainer}>
-          <Text style={styles.warpedTitle}>Gabarito detectado</Text>
+          <View style={styles.warpedHeader}>
+            <Text style={styles.warpedTitle}>Gabarito Corrigido</Text>
+            <View style={styles.scoreBadge}>
+              <Text style={styles.scoreText}>{score}/{qrData?.qtdQuestoes}</Text>
+            </View>
+          </View>
+
           <View style={styles.qrInfoMini}>
             <Text style={styles.qrInfoMiniText}>Prova: {qrData?.idProva} ({qrData?.tipoProva})</Text>
-            <Text style={styles.qrInfoMiniText}>Questões: {qrData?.qtdQuestoes}</Text>
+            <Text style={styles.qrInfoMiniText}>Aluno ID: {qrData?.idAluno || 'N/A'}</Text>
           </View>
-          <Image
-            source={{ uri: warpedImage }}
-            style={styles.warpedImage}
-            resizeMode="contain"
-          />
+          
+          <View style={styles.captureRow}>
+            <Image
+              source={{ uri: warpedImage }}
+              style={styles.warpedImage}
+              resizeMode="contain"
+            />
+            
+            <ScrollView style={styles.answersScroll} showsVerticalScrollIndicator={false}>
+              <View style={styles.answersGrid}>
+                {Object.entries(answers).map(([q, result]) => (
+                  <View 
+                    key={q} 
+                    style={[
+                      styles.answerCell, 
+                      result.isRight ? styles.answerCellRight : styles.answerCellWrong
+                    ]}
+                  >
+                    <Text style={styles.answerCellQ}>{q}</Text>
+                    <Text style={[styles.answerCellA, result.isRight ? styles.textRight : styles.textWrong]}>
+                      {result.student || '-'}
+                    </Text>
+                    {!result.isRight && (
+                      <Text style={styles.answerCellCorrect}>({result.correct})</Text>
+                    )}
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          </View>
+
           <TouchableOpacity
             style={styles.repeatButton}
             onPress={() => {
@@ -324,10 +360,11 @@ export default function ExampleApp() {
               setLiveAnchors([]);
               setResults(null);
               setAnswers({});
+              setScore(0);
               setScanSession(s => s + 1);
             }}
           >
-            <Text style={styles.repeatButtonText}>Repetir</Text>
+            <Text style={styles.repeatButtonText}>Novo Escaneamento</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -587,7 +624,24 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 14,
     letterSpacing: 0.5,
+  },
+  warpedHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    width: '100%',
     marginBottom: 6,
+  },
+  scoreBadge: {
+    backgroundColor: '#0071e3',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  scoreText: {
+    color: 'white',
+    fontWeight: 'bold',
+    fontSize: 14,
   },
   captureRow: {
     flex: 1,
@@ -599,67 +653,62 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     borderRadius: 8,
+    backgroundColor: '#111',
   },
   answersScroll: {
-    width: 110,
+    width: 120,
   },
   answersGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 4,
   },
   answerCell: {
-    width: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: 'rgba(255,255,255,0.08)',
     borderRadius: 6,
-    padding: 4,
-    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  answerCellRight: {
+    backgroundColor: 'rgba(52, 199, 89, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(52, 199, 89, 0.3)',
+  },
+  answerCellWrong: {
+    backgroundColor: 'rgba(255, 59, 48, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 59, 48, 0.3)',
   },
   answerCellQ: {
     color: '#ffffff66',
-    fontSize: 10,
+    fontSize: 11,
+    width: 20,
   },
   answerCellA: {
     fontSize: 16,
     fontWeight: 'bold',
+    textAlign: 'center',
+    flex: 1,
+  },
+  answerCellCorrect: {
+    color: '#34c759',
+    fontSize: 12,
+    fontWeight: 'bold',
+    width: 25,
+    textAlign: 'right',
+  },
+  textRight: {
+    color: '#34c759',
+  },
+  textWrong: {
+    color: '#ff3b30',
   },
   answerCellFilled: {
     color: '#34c759',
   },
   answerCellEmpty: {
     color: '#ffffff33',
-  },
-  qSelectorLabel: {
-    fontSize: 14,
-    color: '#86868b',
-    marginBottom: 10,
-    marginTop: 10,
-  },
-  qSelectorRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 30,
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-  },
-  qChip: {
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#86868b',
-  },
-  qChipActive: {
-    backgroundColor: '#0071e3',
-    borderColor: '#0071e3',
-  },
-  qChipText: {
-    fontSize: 16,
-    color: '#86868b',
-  },
-  qChipTextActive: {
-    color: '#fff',
-    fontWeight: '600',
   },
   stabilityContainer: {
     position: 'absolute',
