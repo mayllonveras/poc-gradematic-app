@@ -29,6 +29,7 @@ export default function ExampleApp() {
   const [scanMode, setScanMode] = useState<ScanMode>('idle');
   const [qrData, setQrData] = useState<QRPayload | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [showQRSuccess, setShowQRSuccess] = useState(false);
   const [hasPermission, setHasPermission] = useState(false);
   const [torch, setTorch] = useState<'off' | 'on'>('off');
   const [results, setResults] = useState<GradeAiResult | null>(null);
@@ -36,8 +37,10 @@ export default function ExampleApp() {
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
   const [warpedImage, setWarpedImage] = useState<string | null>(null);
   const [isCaptured, setIsCaptured] = useState(false);
-  const [answers, setAnswers] = useState<{ [q: number]: { student: string | null; correct: string; isRight: boolean } }>({});
-  const [score, setScore] = useState(0);
+  const [answers, setAnswers] = useState<{ [q: number]: { student: string | null; correct: string; isRight: boolean; value: number } }>({});
+  const [correctCount, setCorrectCount] = useState(0);
+  const [totalScore, setTotalScore] = useState(0);
+  const [maxScore, setMaxScore] = useState(0);
 
   const [stabilityProgress, setStabilityProgress] = useState(0);
   const [topMarkersFound, setTopMarkersFound] = useState(false);
@@ -57,7 +60,12 @@ export default function ExampleApp() {
   const updateQrData = Worklets.createRunOnJS((decrypted: QRPayload) => {
     setQrData(decrypted);
     setNumQuestions(decrypted.qtdQuestoes);
-    setScanMode('grade');
+    setShowQRSuccess(true);
+    
+    setTimeout(() => {
+      setShowQRSuccess(false);
+      setScanMode('grade');
+    }, 1500);
   });
 
   const codeScanner = useCodeScanner({
@@ -110,12 +118,18 @@ export default function ExampleApp() {
           byQ[q].push({ alt, intensity });
         }
 
-        const parsed: { [q: number]: { student: string | null; correct: string; isRight: boolean } } = {};
-        let currentScore = 0;
+        const parsed: { [q: number]: { student: string | null; correct: string; isRight: boolean; value: number } } = {};
+        let currentCorrectCount = 0;
+        let currentTotalScore = 0;
+        let currentMaxScore = 0;
         const groundTruth = qrData.gabaritoReal;
+        const valores = qrData.valoresQuestoes;
 
         for (let q = 1; q <= qrData.qtdQuestoes; q++) {
           const correct = groundTruth[q - 1] || '?';
+          const value = valores[q - 1] || 0;
+          currentMaxScore += value;
+
           let student: string | null = null;
           
           if (byQ[q]) {
@@ -127,13 +141,18 @@ export default function ExampleApp() {
           }
 
           const isRight = student === correct;
-          if (isRight) currentScore++;
+          if (isRight) {
+            currentCorrectCount++;
+            currentTotalScore += value;
+          }
 
-          parsed[q] = { student, correct, isRight };
+          parsed[q] = { student, correct, isRight, value };
         }
 
         setAnswers(parsed);
-        setScore(currentScore);
+        setCorrectCount(currentCorrectCount);
+        setTotalScore(currentTotalScore);
+        setMaxScore(currentMaxScore);
       }
     }
     
@@ -306,7 +325,9 @@ export default function ExampleApp() {
               setLiveAnchors([]);
               setResults(null);
               setAnswers({});
-              setScore(0);
+              setCorrectCount(0);
+              setTotalScore(0);
+              setMaxScore(0);
               setScanSession(s => s + 1);
               setScanMode('grade');
             }}
@@ -328,10 +349,15 @@ export default function ExampleApp() {
     return (
       <SafeAreaView style={styles.fullscreenResult}>
         <View style={styles.resultHeader}>
-          <Text style={styles.resultTitle}>Resultado da Correção</Text>
-          <View style={styles.bigScoreBadge}>
-            <Text style={styles.bigScoreText}>{score}</Text>
-            <Text style={styles.bigScoreTotal}>/ {qrData?.qtdQuestoes}</Text>
+          <Text style={styles.resultTitle}>Resultado</Text>
+          <View style={styles.scoreSummary}>
+            <View style={styles.bigScoreBadge}>
+              <Text style={styles.bigScoreText}>{totalScore.toFixed(1)}</Text>
+              <Text style={styles.bigScoreTotal}>/ {maxScore.toFixed(1)}</Text>
+            </View>
+            <View style={styles.correctBadge}>
+              <Text style={styles.correctBadgeText}>{correctCount} acertos</Text>
+            </View>
           </View>
         </View>
 
@@ -419,7 +445,7 @@ export default function ExampleApp() {
           <View style={styles.warpedHeader}>
             <Text style={styles.warpedTitle}>Gabarito Corrigido</Text>
             <View style={styles.scoreBadge}>
-              <Text style={styles.scoreText}>{score}/{qrData?.qtdQuestoes}</Text>
+              <Text style={styles.scoreText}>{correctCount}/{qrData?.qtdQuestoes}</Text>
             </View>
           </View>
 
@@ -467,7 +493,9 @@ export default function ExampleApp() {
               setLiveAnchors([]);
               setResults(null);
               setAnswers({});
-              setScore(0);
+              setCorrectCount(0);
+              setTotalScore(0);
+              setMaxScore(0);
               setScanSession(s => s + 1);
             }}
           >
@@ -506,6 +534,12 @@ export default function ExampleApp() {
         <View style={styles.qrGuideContainer}>
           <View style={styles.qrGuideBox} />
           <Text style={styles.qrGuideText}>Escaneie o QR Code da Prova</Text>
+        </View>
+      )}
+
+      {showQRSuccess && (
+        <View style={styles.successBadge}>
+          <Text style={styles.successBadgeText}>✓ QR Code Lido!</Text>
         </View>
       )}
 
@@ -976,6 +1010,23 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: 18,
     fontWeight: 'bold',
+  },
+  scoreSummary: {
+    alignItems: 'flex-end',
+    gap: 5,
+  },
+  correctBadge: {
+    backgroundColor: 'rgba(52, 199, 89, 0.1)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(52, 199, 89, 0.2)',
+  },
+  correctBadgeText: {
+    color: '#34c759',
+    fontSize: 12,
+    fontWeight: '600',
   },
   stabilityContainer: {
     position: 'absolute',
