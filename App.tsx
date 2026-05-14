@@ -511,17 +511,22 @@ export default function ExampleApp() {
             <View style={styles.guideBox} />
             <View style={styles.guideBox} />
           </View>
-          <Text style={styles.guideInstruction}>
-            Alinhe os marcadores do topo nos quadrados
-          </Text>
+          <View style={styles.instructionContainer}>
+            <Text style={styles.guideInstructionTitle}>
+              ALINHAMENTO DO TOPO
+            </Text>
+            <Text style={styles.guideInstructionSub}>
+              Encaixe os marcadores laranja nos quadros pontilhados acima
+            </Text>
+          </View>
           {topMarkersFound && (
             <View style={styles.successBadge}>
-              <Text style={styles.successBadgeText}>Marcadores superiores encontrados!</Text>
+              <Text style={styles.successBadgeText}>✓ Marcadores Alinhados!</Text>
             </View>
           )}
           {liveAnchors.length > 0 && stabilityProgress < 1 && (
             <View style={styles.stabilityContainer}>
-              <Text style={styles.stabilityText}>Segure firme...</Text>
+              <Text style={styles.stabilityText}>SEGURE FIRME...</Text>
               <View style={styles.stabilityBar}>
                 <View style={[styles.stabilityFill, { width: `${stabilityProgress * 100}%` as any }]} />
               </View>
@@ -642,15 +647,15 @@ const styles = StyleSheet.create({
   },
   closeButton: {
     position: 'absolute',
-    top: 50,
+    top: 35, // Subido para evitar sobreposição
     left: 20,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 10,
+    zIndex: 20, // Aumentado para ficar sobre as guias se necessário
   },
   closeButtonText: {
     color: 'white',
@@ -733,15 +738,15 @@ const styles = StyleSheet.create({
   },
   torchButton: {
     position: 'absolute',
-    top: 50,
+    top: 35, // Subido para evitar sobreposição
     right: 20,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 10,
+    zIndex: 20, // Aumentado para ficar sobre as guias se necessário
   },
   torchButtonText: {
     fontSize: 20,
@@ -1030,32 +1035,35 @@ const styles = StyleSheet.create({
   },
   stabilityContainer: {
     position: 'absolute',
-    bottom: 110,
+    top: '18%', // Posicionado logo abaixo das instruções, entre os marcadores
     alignSelf: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    paddingVertical: 8,
-    paddingHorizontal: 20,
-    borderRadius: 16,
-    zIndex: 10,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    paddingVertical: 15,
+    paddingHorizontal: 25,
+    borderRadius: 20,
+    zIndex: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(52, 199, 89, 0.3)',
   },
   stabilityText: {
-    color: 'white',
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 6,
+    color: '#34c759',
+    fontSize: 16,
+    fontWeight: '900',
+    marginBottom: 10,
+    letterSpacing: 2,
   },
   stabilityBar: {
-    width: 160,
-    height: 6,
+    width: 200,
+    height: 10,
     backgroundColor: 'rgba(255,255,255,0.2)',
-    borderRadius: 3,
+    borderRadius: 5,
     overflow: 'hidden',
   },
   stabilityFill: {
     height: '100%',
     backgroundColor: '#34c759',
-    borderRadius: 3,
+    borderRadius: 5,
   },
   repeatButton: {
     marginTop: 10,
@@ -1081,26 +1089,37 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderWidth: 2,
-    borderColor: 'rgba(255, 255, 255, 0.5)',
+    borderColor: 'rgba(255, 255, 255, 0.6)',
     borderStyle: 'dashed',
     borderRadius: 8,
   },
-  guideInstruction: {
+  instructionContainer: {
     position: 'absolute',
-    top: '15%',
-    color: 'white',
+    top: '13%',
+    width: '80%',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    paddingVertical: 12,
+    paddingHorizontal: 15,
+    borderRadius: 20,
+    zIndex: 5,
+  },
+  guideInstructionTitle: {
+    color: '#0071e3',
     fontSize: 14,
+    fontWeight: 'bold',
+    marginBottom: 4,
+    letterSpacing: 1,
+  },
+  guideInstructionSub: {
+    color: 'white',
+    fontSize: 13,
     fontWeight: '500',
     textAlign: 'center',
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    paddingHorizontal: 15,
-    paddingVertical: 5,
-    borderRadius: 15,
-    zIndex: 5,
   },
   successBadge: {
     position: 'absolute',
-    top: '35%',
+    top: '25%',
     backgroundColor: '#34c759',
     paddingHorizontal: 20,
     paddingVertical: 10,

@@ -73,6 +73,14 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                 if (aspectRatio > 0.6 && aspectRatio < 1.67) {
                     double boundingArea = (double)bRect.width * bRect.height;
                     if (area / boundingArea > 0.5) {
+                        // Rejeita quadrados vazados: no thresh (BINARY_INV) pixels escuros viram 255.
+                        // Quadrado preenchido → média alta (~200+). Quadrado só com borda → média baixa (<80).
+                        cv::Mat fillMask = cv::Mat::zeros(thresh.size(), CV_8UC1);
+                        std::vector<std::vector<cv::Point>> maskContours = {contour};
+                        cv::drawContours(fillMask, maskContours, -1, cv::Scalar(255), -1);
+                        double fillMean = cv::mean(thresh, fillMask)[0];
+                        if (fillMean < 100.0) continue;
+
                         cv::Moments m = cv::moments(approx);
                         if (m.m00 > 0) {
                             cv::Point center(m.m10/m.m00, m.m01/m.m00);
@@ -93,30 +101,41 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         std::vector<uchar> warpedBuf;
         bool isGabaritoFound = false;
         static int stabilityCount = 0;
+        static int missedFrames = 0;
         static int lastScanSession = -1;
         static long long lastWarpTimeGlobal = 0;
+        static cv::Point2f smoothTL(0,0), smoothTR(0,0), smoothBR(0,0), smoothBL(0,0);
+        static bool hasSmooth = false;
         static const int STABILITY_THRESHOLD = 20;
 
         if ((int)scanSession != lastScanSession) {
             stabilityCount = 0;
+            missedFrames = 0;
             lastWarpTimeGlobal = 0;
             lastScanSession = (int)scanSession;
+            hasSmooth = false;
         }
 
         if (candidates.size() >= 4) {
-            cv::Point tl(0, 0), tr(small.cols, 0), br(small.cols, small.rows), bl(0, small.rows);
-            int idxTL = 0, idxTR = 0, idxBR = 0, idxBL = 0;
+            // Cada marcador só pode ser atribuído ao canto se estiver no quadrante correto.
+            // Isso impede que formas detectadas no centro da imagem "roubem" a atribuição
+            // do canto inferior direito (ou qualquer outro canto).
+            int halfW = small.cols / 2, halfH = small.rows / 2;
+            int idxTL = -1, idxTR = -1, idxBR = -1, idxBL = -1;
             double dTL = 1e9, dTR = 1e9, dBR = 1e9, dBL = 1e9;
+            cv::Point cornerTL(0,0), cornerTR(small.cols,0);
+            cv::Point cornerBR(small.cols,small.rows), cornerBL(0,small.rows);
 
             for (int i = 0; i < (int)candidates.size(); i++) {
                 const auto& p = candidates[i];
                 double dist;
-                dist = cv::norm(p - tl); if (dist < dTL) { dTL = dist; idxTL = i; }
-                dist = cv::norm(p - tr); if (dist < dTR) { dTR = dist; idxTR = i; }
-                dist = cv::norm(p - br); if (dist < dBR) { dBR = dist; idxBR = i; }
-                dist = cv::norm(p - bl); if (dist < dBL) { dBL = dist; idxBL = i; }
+                if (p.x < halfW && p.y < halfH) { dist = cv::norm(p - cornerTL); if (dist < dTL) { dTL = dist; idxTL = i; } }
+                if (p.x > halfW && p.y < halfH) { dist = cv::norm(p - cornerTR); if (dist < dTR) { dTR = dist; idxTR = i; } }
+                if (p.x > halfW && p.y > halfH) { dist = cv::norm(p - cornerBR); if (dist < dBR) { dBR = dist; idxBR = i; } }
+                if (p.x < halfW && p.y > halfH) { dist = cv::norm(p - cornerBL); if (dist < dBL) { dBL = dist; idxBL = i; } }
             }
 
+            if (idxTL >= 0 && idxTR >= 0 && idxBR >= 0 && idxBL >= 0) {
             // Centroides para validação de distância e display
             cv::Point centTL = candidates[idxTL];
             cv::Point centTR = candidates[idxTR];
@@ -138,16 +157,28 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
 
             if (cornersDistinct && quadArea > (small.cols * small.rows * 0.04)) {
                 stabilityCount++;
+                missedFrames = 0; // Reset ao encontrar
                 isGabaritoFound = stabilityCount >= STABILITY_THRESHOLD;
 
                 std::vector<std::vector<cv::Point>> drawQuad = {quad};
                 cv::drawContours(debugMat, drawQuad, -1, cv::Scalar(0, 255, 0), 4);
 
-                // Anchors para o JS usam centroides (para display dos pontos na tela)
-                finalAnchors.push_back((double)centTL.x / scale); finalAnchors.push_back((double)centTL.y / scale);
-                finalAnchors.push_back((double)centTR.x / scale); finalAnchors.push_back((double)centTR.y / scale);
-                finalAnchors.push_back((double)centBR.x / scale); finalAnchors.push_back((double)centBR.y / scale);
-                finalAnchors.push_back((double)centBL.x / scale); finalAnchors.push_back((double)centBL.y / scale);
+                // EMA smoothing: suaviza as posições exibidas para reduzir jitter visual
+                const float emaAlpha = 0.25f;
+                if (!hasSmooth) {
+                    smoothTL = cv::Point2f(centTL); smoothTR = cv::Point2f(centTR);
+                    smoothBR = cv::Point2f(centBR); smoothBL = cv::Point2f(centBL);
+                    hasSmooth = true;
+                } else {
+                    smoothTL = smoothTL*(1.f-emaAlpha) + cv::Point2f(centTL)*emaAlpha;
+                    smoothTR = smoothTR*(1.f-emaAlpha) + cv::Point2f(centTR)*emaAlpha;
+                    smoothBR = smoothBR*(1.f-emaAlpha) + cv::Point2f(centBR)*emaAlpha;
+                    smoothBL = smoothBL*(1.f-emaAlpha) + cv::Point2f(centBL)*emaAlpha;
+                }
+                finalAnchors.push_back((double)smoothTL.x / scale); finalAnchors.push_back((double)smoothTL.y / scale);
+                finalAnchors.push_back((double)smoothTR.x / scale); finalAnchors.push_back((double)smoothTR.y / scale);
+                finalAnchors.push_back((double)smoothBR.x / scale); finalAnchors.push_back((double)smoothBR.y / scale);
+                finalAnchors.push_back((double)smoothBL.x / scale); finalAnchors.push_back((double)smoothBL.y / scale);
 
                 // Perspectiva: só gera após estabilização
                 if (isGabaritoFound && now_ms - lastWarpTimeGlobal > 300) {
@@ -213,10 +244,10 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double colGapFrac   = 0.20; // aumentar → mais espaço entre colunas
 
                         // Compressão vertical (0.0–1.0): diminuir → linhas mais próximas
-                        double vertScale    = 0.85; // ex: 0.75 = usa 75% da altura disponível
+                        double vertScale    = 0.75; // ex: 0.75 = usa 75% da altura disponível
 
                         // Espaçamento entre centros das bolhas dentro da coluna
-                        double hSpreadFrac  = 1.17; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
+                        double hSpreadFrac  = 1.08; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
 
                         // Tamanho dos círculos em relação à célula (0.0–1.0)
                         double circleHFrac  = 0.85; // fração da largura da célula  (diminuir → mais espaço horizontal)
@@ -238,7 +269,8 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         int cellH  = usedH / numRows;
                         int sw = std::max(4, (int)(cellW * circleHFrac));
                         int sh = std::max(4, (int)(cellH * circleVFrac));
-                        int colStart[2] = { gx0, gx0 + colW + colGap };
+                        int firstColOffset = (int)(warpedUpright.cols * 0.050); // Desloca a primeira coluna mais para a direita
+                        int colStart[2] = { gx0 + firstColOffset, gx0 + colW + colGap };
 
                         cv::Mat warpedAnnotated;
                         cv::cvtColor(warpedUpright, warpedAnnotated, cv::COLOR_GRAY2BGR);
@@ -288,7 +320,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                                     if (filled) {
                                         cv::circle(warpedAnnotated, centers[alt], r, cv::Scalar(0, 140, 255), -1);
                                     } else {
-                                        cv::circle(warpedAnnotated, centers[alt], r, cv::Scalar(120, 120, 120), 1);
+                                        cv::circle(warpedAnnotated, centers[alt], r, cv::Scalar(0, 140, 255), 1);
                                     }
                                 }
                             }
@@ -299,10 +331,15 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                     }
                 }
             }
+            } // idxTL/TR/BR/BL válidos (todos no quadrante correto)
         }
 
         if (finalAnchors.empty()) {
-            stabilityCount = 0;
+            // Lógica de "Congelamento": Só começa a cair após 3 frames seguidos de perda
+            missedFrames++;
+            if (missedFrames > 3) {
+                stabilityCount = std::max(0, stabilityCount - 1);
+            }
             for (const auto& p : candidates) {
                 finalAnchors.push_back((double)p.x / scale);
                 finalAnchors.push_back((double)p.y / scale);
