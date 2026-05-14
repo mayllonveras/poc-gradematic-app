@@ -348,6 +348,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
 
                                 // 2ª passagem: desenha e registra
                                 int r = std::min(sw, std::max(4, (int)(cellH[colGroup] * circleVFrac))) / 2;
+                                const char* altLabels[] = {"A","B","C","D","E"};
                                 for (int alt = 0; alt < 5; alt++) {
                                     bool filled = anyFilled && (alt == darkestAlt);
                                     bubbleData.push_back((double)qNum);
@@ -355,6 +356,12 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                                     bubbleData.push_back(vals[alt] / 255.0);
                                     if (filled) {
                                         cv::circle(warpedAnnotated, centers[alt], r, cv::Scalar(0, 140, 255), -1);
+                                        double fontScale = r / 20.0;
+                                        int thickness = std::max(1, r / 6);
+                                        int baseline = 0;
+                                        cv::Size ts = cv::getTextSize(altLabels[alt], cv::FONT_HERSHEY_SIMPLEX, fontScale, thickness, &baseline);
+                                        cv::Point textOrg(centers[alt].x - ts.width/2, centers[alt].y + ts.height/2);
+                                        cv::putText(warpedAnnotated, altLabels[alt], textOrg, cv::FONT_HERSHEY_SIMPLEX, fontScale, cv::Scalar(255,255,255), thickness, cv::LINE_AA);
                                     } else {
                                         cv::circle(warpedAnnotated, centers[alt], r, cv::Scalar(0, 140, 255), 1);
                                     }
