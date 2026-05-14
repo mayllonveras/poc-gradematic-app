@@ -85,8 +85,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                 candidateApprox.push_back(approx);
 
                 std::vector<std::vector<cv::Point>> drawCand = {approx};
-                cv::drawContours(debugMat, drawCand, -1, cv::Scalar(0, 200, 0), 2);
-                cv::circle(debugMat, center, 3, cv::Scalar(0, 255, 0), -1);
+                cv::drawContours(debugMat, drawCand, -1, cv::Scalar(0, 165, 255), 3);
             }
         }
 
@@ -102,7 +101,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         static long long lastPreviewTime = 0;
         static cv::Point2f smoothTL(0,0), smoothTR(0,0), smoothBR(0,0), smoothBL(0,0);
         static bool hasSmooth = false;
-        static const int STABILITY_THRESHOLD = 15;
+        static const int STABILITY_THRESHOLD = 22;
 
         if ((int)scanSession != lastScanSession) {
             stabilityCount = 0;
@@ -154,7 +153,8 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             bool cornersDistinct = (topWidth > minExpectedWidth && leftHeight > minExpectedHeight &&
                                     bottomWidth > minExpectedWidth && rightHeight > minExpectedHeight);
 
-            if (cornersDistinct && quadArea > (small.cols * small.rows * 0.04)) {
+            double sheetWidth = std::max(topWidth, bottomWidth);
+            if (cornersDistinct && sheetWidth > (small.cols * 0.50)) {
                 stabilityCount++;
                 missedFrames = 0; // Reset ao encontrar
                 isGabaritoFound = stabilityCount >= STABILITY_THRESHOLD;
@@ -260,24 +260,32 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         int numRows = (nQ + 1) / 2; // ceil(nQ/2)
 
                         // ── CALIBRAÇÃO DA GRADE ──────────────────────────────
-                        // Margens (0.0–1.0): aumentar afasta a grade da borda
-                        double marginLeft   = 0.07; // aumentar → grade vai para direita
-                        double marginRight  = 0.07; // aumentar → grade vai para esquerda
-                        double marginTop    = 0.13; // aumentar → grade desce
-                        double marginBottom = 0.04; // aumentar → grade sobe
+                        // Margens globais (0.0–1.0)
+                        double marginLeft   = 0.07;
+                        double marginRight  = 0.07;
+                        double marginTop    = 0.13;
+                        double marginBottom = 0.04;
 
-                        // Espaço entre as duas colunas de questões (0.0–0.5)
-                        double colGapFrac   = 0.20; // aumentar → mais espaço entre colunas
+                        // Espaço entre as duas colunas (0.0–0.5)
+                        double colGapFrac  = 0.20;
 
-                        // Compressão vertical (0.0–1.0): diminuir → linhas mais próximas
-                        double vertScale    = 0.92; // ex: 0.75 = usa 75% da altura disponível
-
-                        // Espaçamento entre centros das bolhas dentro da coluna
-                        double hSpreadFrac  = 1.08; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
+                        // Espaçamento horizontal entre centros das bolhas (por coluna)
+                        double hSpreadFrac[2] = { 1.15, 1.08 }; // col 0 mais espaçado
 
                         // Tamanho dos círculos em relação à célula (0.0–1.0)
-                        double circleHFrac  = 1.0; // fração da largura da célula  (diminuir → mais espaço horizontal)
-                        double circleVFrac  = 1.0; // fração da altura da célula   (diminuir → círculos menores)
+                        double circleHFrac = 1.0;
+                        double circleVFrac = 1.0;
+
+                        // Offset horizontal por coluna (fração da largura da imagem)
+                        double col0HOffsetFrac = 0.035;
+                        double col1HOffsetFrac = 0.025;
+
+                        // Offset vertical da col 0 (descer)
+                        double col0VOffsetFrac = 0.030;
+                        double col1VOffsetFrac = 0.025;
+
+                        // Compressão vertical por coluna (diminuir → linhas mais próximas)
+                        double vertScale[2] = { 0.78, 0.85 };
                         // ─────────────────────────────────────────────────────
 
                         int gx0 = (int)(warpedUpright.cols * marginLeft);
@@ -288,15 +296,17 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         int gridH = gy1 - gy0;
                         int colGap = (int)(gridW * colGapFrac);
                         int colW   = (gridW - colGap) / 2;
-                        int cellW     = colW / 5;
-                        int spreadCellW = (int)(cellW * hSpreadFrac); // espaçamento real entre centros
-                        int usedH  = (int)(gridH * vertScale);
+                        int cellW      = colW / 5;
+                        int spreadCellW[2] = { (int)(cellW * hSpreadFrac[0]),
+                                               (int)(cellW * hSpreadFrac[1]) };
                         int vOff   = 0;
-                        int cellH  = usedH / numRows;
+                        int colVOffset[2] = { (int)(warpedUpright.rows * col0VOffsetFrac),
+                                              (int)(warpedUpright.rows * col1VOffsetFrac) };
+                        int cellH[2] = { (int)(gridH * vertScale[0]) / numRows,
+                                         (int)(gridH * vertScale[1]) / numRows };
                         int sw = std::max(4, (int)(cellW * circleHFrac));
-                        int sh = std::max(4, (int)(cellH * circleVFrac));
-                        int firstColOffset = (int)(warpedUpright.cols * 0.050); // Desloca a primeira coluna mais para a direita
-                        int colStart[2] = { gx0 + firstColOffset, gx0 + colW + colGap };
+                        int colStart[2] = { gx0 + (int)(warpedUpright.cols * col0HOffsetFrac),
+                                            gx0 + colW + colGap + (int)(warpedUpright.cols * col1HOffsetFrac) };
 
                         cv::Mat warpedAnnotated;
                         cv::cvtColor(warpedUpright, warpedAnnotated, cv::COLOR_GRAY2BGR);
@@ -312,11 +322,12 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                                 if (qNum > nQ) break;
 
                                 // 1ª passagem: amostra as 5 alternativas
+                                int sh = std::max(4, (int)(cellH[colGroup] * circleVFrac));
                                 double vals[5];
                                 cv::Point centers[5];
                                 for (int alt = 0; alt < 5; alt++) {
-                                    int cx = colStart[colGroup] + alt * spreadCellW + spreadCellW / 2;
-                                    int cy = gy0 + vOff + row * cellH + cellH / 2;
+                                    int cx = colStart[colGroup] + alt * spreadCellW[colGroup] + spreadCellW[colGroup] / 2;
+                                    int cy = gy0 + vOff + colVOffset[colGroup] + row * cellH[colGroup] + cellH[colGroup] / 2;
                                     centers[alt] = cv::Point(cx, cy);
                                     cv::Rect sr(cx - sw/2, cy - sh/2, sw, sh);
                                     sr &= cv::Rect(0, 0, warpedUpright.cols, warpedUpright.rows);
@@ -337,7 +348,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                                 bool anyFilled = (minVal < fillThreshold) && (minVal < avgOthers * relativeRatio);
 
                                 // 2ª passagem: desenha e registra
-                                int r = std::min(sw, sh) / 2;
+                                int r = std::min(sw, std::max(4, (int)(cellH[colGroup] * circleVFrac))) / 2;
                                 for (int alt = 0; alt < 5; alt++) {
                                     bool filled = anyFilled && (alt == darkestAlt);
                                     bubbleData.push_back((double)qNum);
@@ -361,13 +372,17 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         }
 
         if (finalAnchors.empty()) {
-            // Só começa a perder progresso após 12 frames consecutivos sem detecção,
-            // e mesmo assim perde apenas 1 ponto a cada 4 frames ruins adicionais.
-            // Isso evita que pequenas oscilações de detecção (auto-foco, luz) desfaçam
-            // o progresso acumulado.
             missedFrames++;
-            if (missedFrames > 12 && (missedFrames % 4 == 0)) {
-                stabilityCount = std::max(0, stabilityCount - 1);
+            if (candidates.size() >= 4) {
+                // Câmera longe: quad detectado mas pequeno demais — decai rápido
+                if (missedFrames % 3 == 0) {
+                    stabilityCount = std::max(0, stabilityCount - 1);
+                }
+            } else {
+                // Perda momentânea (auto-foco, tremida) — decai devagar
+                if (missedFrames > 20 && (missedFrames % 8 == 0)) {
+                    stabilityCount = std::max(0, stabilityCount - 1);
+                }
             }
             for (const auto& p : candidates) {
                 finalAnchors.push_back((double)p.x / scale);

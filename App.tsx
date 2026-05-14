@@ -425,7 +425,7 @@ export default function ExampleApp() {
         torch={torch}
       />
       
-      {/* Visualização das âncoras (pontos verdes) */}
+      {/* Visualização das âncoras (bordas laranja) */}
       {scanMode === 'grade' && !isCaptured && liveAnchors.map((anchor, index) => {
         const scaled = getScaledPoint(anchor);
         return (
@@ -433,7 +433,7 @@ export default function ExampleApp() {
             key={index}
             style={[
               styles.anchorMarker,
-              { left: scaled.x - 10, top: scaled.y - 10 }
+              { left: scaled.x - 14, top: scaled.y - 14 }
             ]}
           />
         );
@@ -507,18 +507,6 @@ export default function ExampleApp() {
       {/* Guias e instruções apenas durante a captura */}
       {!isCaptured && scanMode === 'grade' && (
         <>
-          <View style={styles.guideContainer}>
-            <View style={styles.guideBox} />
-            <View style={styles.guideBox} />
-          </View>
-          <View style={styles.instructionContainer}>
-            <Text style={styles.guideInstructionTitle}>
-              ALINHAMENTO DO TOPO
-            </Text>
-            <Text style={styles.guideInstructionSub}>
-              Encaixe os marcadores laranja nos quadros pontilhados acima
-            </Text>
-          </View>
           {topMarkersFound && (
             <View style={styles.successBadge}>
               <Text style={styles.successBadgeText}>✓ Marcadores Alinhados!</Text>
@@ -526,10 +514,16 @@ export default function ExampleApp() {
           )}
           {liveAnchors.length > 0 && stabilityProgress < 1 && (
             <View style={styles.stabilityContainer}>
-              <Text style={styles.stabilityText}>SEGURE FIRME...</Text>
-              <View style={styles.stabilityBar}>
-                <View style={[styles.stabilityFill, { width: `${stabilityProgress * 100}%` as any }]} />
-              </View>
+              {stabilityProgress === 0 ? (
+                <Text style={styles.stabilityText}>APROXIME A CÂMERA</Text>
+              ) : (
+                <>
+                  <Text style={styles.stabilityText}>SEGURE FIRME...</Text>
+                  <View style={styles.stabilityBar}>
+                    <View style={[styles.stabilityFill, { width: `${stabilityProgress * 100}%` as any }]} />
+                  </View>
+                </>
+              )}
             </View>
           )}
         </>
@@ -728,12 +722,12 @@ const styles = StyleSheet.create({
   },
   anchorMarker: {
     position: 'absolute',
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#34c759',
-    borderWidth: 2,
-    borderColor: 'white',
+    width: 28,
+    height: 28,
+    borderRadius: 4,
+    backgroundColor: 'transparent',
+    borderWidth: 3,
+    borderColor: '#FF6B00',
     zIndex: 20,
   },
   torchButton: {
