@@ -284,7 +284,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double col1VOffsetFrac = 0.025;
 
                         // Compressão vertical por coluna (diminuir → linhas mais próximas)
-                        double vertScale[2] = { 0.80, 0.80 };
+                        double vertScale[2] = { 0.83, 0.83 };
                         // ─────────────────────────────────────────────────────
 
                         int gx0 = (int)(warpedUpright.cols * marginLeft);
