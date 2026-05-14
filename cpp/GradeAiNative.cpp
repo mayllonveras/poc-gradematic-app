@@ -48,8 +48,6 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
 
         std::vector<cv::Point> candidates;
         std::vector<std::vector<cv::Point>> candidateApprox;
-        std::vector<std::vector<cv::Point>> acceptedContourShapes;
-        std::vector<std::vector<cv::Point>> rejectedContourShapes;
         double minArea = (small.cols * small.rows) * 0.0001;
 
         for (const auto& contour : contours) {
@@ -57,47 +55,34 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             if (area < minArea) continue; // ruído — ignora completamente
 
             double peri = cv::arcLength(contour, true);
-            if (peri <= 0) { rejectedContourShapes.push_back(contour); continue; }
+            if (peri <= 0) continue;
 
             double circularity = 4.0 * M_PI * area / (peri * peri);
 
             std::vector<cv::Point> approx;
             cv::approxPolyDP(contour, approx, 0.03 * peri, true);
 
-            if (!(approx.size() == 4 && circularity < 0.85)) {
-                rejectedContourShapes.push_back(contour);
-                continue;
-            }
+            if (!(approx.size() == 4 && circularity < 0.85)) continue;
 
             cv::Rect bRect = cv::boundingRect(approx);
             double aspectRatio = (double)bRect.width / bRect.height;
 
-            if (!(aspectRatio > 0.6 && aspectRatio < 1.67)) {
-                rejectedContourShapes.push_back(contour);
-                continue;
-            }
+            if (!(aspectRatio > 0.6 && aspectRatio < 1.67)) continue;
 
             double boundingArea = (double)bRect.width * bRect.height;
-            if (!(area / boundingArea > 0.5)) {
-                rejectedContourShapes.push_back(contour);
-                continue;
-            }
+            if (!(area / boundingArea > 0.5)) continue;
 
             cv::Mat fillMask = cv::Mat::zeros(thresh.size(), CV_8UC1);
             std::vector<std::vector<cv::Point>> maskContours = {contour};
             cv::drawContours(fillMask, maskContours, -1, cv::Scalar(255), -1);
             double fillMean = cv::mean(thresh, fillMask)[0];
-            if (fillMean < 185.0) {
-                rejectedContourShapes.push_back(contour);
-                continue;
-            }
+            if (fillMean < 185.0) continue;
 
             cv::Moments m = cv::moments(approx);
             if (m.m00 > 0) {
                 cv::Point center(m.m10/m.m00, m.m01/m.m00);
                 candidates.push_back(center);
                 candidateApprox.push_back(approx);
-                acceptedContourShapes.push_back(contour);
 
                 std::vector<std::vector<cv::Point>> drawCand = {approx};
                 cv::drawContours(debugMat, drawCand, -1, cv::Scalar(0, 200, 0), 2);
@@ -109,14 +94,12 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         std::vector<double> bubbleData;
         std::vector<uchar> warpedBuf;
         std::vector<uchar> previewBuf;
-        std::vector<uchar> rawPreviewBuf;
         bool isGabaritoFound = false;
         static int stabilityCount = 0;
         static int missedFrames = 0;
         static int lastScanSession = -1;
         static long long lastWarpTimeGlobal = 0;
         static long long lastPreviewTime = 0;
-        static long long lastRawPreviewTime = 0;
         static cv::Point2f smoothTL(0,0), smoothTR(0,0), smoothBR(0,0), smoothBL(0,0);
         static bool hasSmooth = false;
         static const int STABILITY_THRESHOLD = 15;
@@ -126,23 +109,8 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             missedFrames = 0;
             lastWarpTimeGlobal = 0;
             lastPreviewTime = 0;
-            lastRawPreviewTime = 0;
             lastScanSession = (int)scanSession;
             hasSmooth = false;
-        }
-
-        // Preview de candidatos: rejeitados em vermelho, aceitos em verde
-        if (now_ms - lastRawPreviewTime > 500) {
-            cv::Mat contoursPreview;
-            cv::cvtColor(small, contoursPreview, cv::COLOR_GRAY2BGR);
-            cv::drawContours(contoursPreview, rejectedContourShapes, -1, cv::Scalar(0, 0, 255), 1);
-            cv::drawContours(contoursPreview, acceptedContourShapes, -1, cv::Scalar(0, 255, 0), 2);
-            cv::Mat rawSmall, rawRotated;
-            float rScale = 150.0f / contoursPreview.cols;
-            cv::resize(contoursPreview, rawSmall, cv::Size(), rScale, rScale, cv::INTER_LINEAR);
-            cv::rotate(rawSmall, rawRotated, cv::ROTATE_90_CLOCKWISE);
-            cv::imencode(".jpg", rawRotated, rawPreviewBuf, {cv::IMWRITE_JPEG_QUALITY, 70});
-            lastRawPreviewTime = now_ms;
         }
 
         if (candidates.size() >= 4) {
@@ -447,17 +415,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             env->DeleteLocalRef(base64String);
         }
 
-        if (!rawPreviewBuf.empty()) {
-            jbyteArray byteArray = env->NewByteArray(rawPreviewBuf.size());
-            env->SetByteArrayRegion(byteArray, 0, rawPreviewBuf.size(), (jbyte*)rawPreviewBuf.data());
-            jclass base64Class = env->FindClass("android/util/Base64");
-            jmethodID encodeToString = env->GetStaticMethodID(base64Class, "encodeToString", "([BI)Ljava/lang/String;");
-            jstring base64String = (jstring)env->CallStaticObjectMethod(base64Class, encodeToString, byteArray, 2);
-            env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("rawPreviewBase64"), base64String);
-            env->DeleteLocalRef(byteArray);
-            env->DeleteLocalRef(base64Class);
-            env->DeleteLocalRef(base64String);
-        }
+
 
         jclass booleanClass = env->FindClass("java/lang/Boolean");
         jmethodID booleanValueOf = env->GetStaticMethodID(booleanClass, "valueOf", "(Z)Ljava/lang/Boolean;");

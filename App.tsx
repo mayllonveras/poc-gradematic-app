@@ -36,9 +36,6 @@ export default function ExampleApp() {
   const [liveAnchors, setLiveAnchors] = useState<Point[]>([]);
   const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
   const [warpedImage, setWarpedImage] = useState<string | null>(null);
-  const [rawBufferUris, setRawBufferUris] = useState<[string | null, string | null]>([null, null]);
-  const [rawFrontBuffer, setRawFrontBuffer] = useState<0 | 1>(0);
-  const rawFrontBufferRef = React.useRef<0 | 1>(0);
   const [isCaptured, setIsCaptured] = useState(false);
   const [answers, setAnswers] = useState<{ [q: number]: { student: string | null; correct: string; isRight: boolean; value: number } }>({});
   const [correctCount, setCorrectCount] = useState(0);
@@ -46,7 +43,6 @@ export default function ExampleApp() {
   const [maxScore, setMaxScore] = useState(0);
 
   const [stabilityProgress, setStabilityProgress] = useState(0);
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [topMarkersFound, setTopMarkersFound] = useState(false);
   const [numQuestions, setNumQuestions] = useState(10);
   const [scanSession, setScanSession] = useState(0);
@@ -99,20 +95,6 @@ export default function ExampleApp() {
 
     if (data.stabilityProgress !== undefined) {
       setStabilityProgress(data.stabilityProgress as number);
-    }
-
-    if (data.previewImageBase64) {
-      setPreviewImage(`data:image/jpeg;base64,${data.previewImageBase64}`);
-    }
-
-    if (data.rawPreviewBase64) {
-      const back = rawFrontBufferRef.current === 0 ? 1 : 0;
-      const newUri = `data:image/jpeg;base64,${data.rawPreviewBase64}`;
-      setRawBufferUris(prev => {
-        const next: [string | null, string | null] = [prev[0], prev[1]];
-        next[back] = newUri;
-        return next;
-      });
     }
 
     if (data.warpedImageBase64 && !isCapturedRef.current) {
@@ -553,27 +535,6 @@ export default function ExampleApp() {
         </>
       )}
 
-      {/* Preview de debug: double buffer para evitar flash preto ao trocar frame */}
-      {scanMode === 'grade' && !isCaptured && (
-        <View style={styles.debugPreviewContainer}>
-          {([0, 1] as const).map(i => rawBufferUris[i] ? (
-            <Image
-              key={i}
-              source={{ uri: rawBufferUris[i]! }}
-              style={[styles.debugPreviewImage, styles.debugPreviewAbsolute, { opacity: rawFrontBuffer === i ? 1 : 0 }]}
-              resizeMode="contain"
-              fadeDuration={0}
-              onLoad={() => {
-                if (i !== rawFrontBufferRef.current) {
-                  rawFrontBufferRef.current = i;
-                  setRawFrontBuffer(i);
-                }
-              }}
-            />
-          ) : null)}
-        </View>
-      )}
-
       {scanMode === 'qr' && (
         <View style={styles.qrGuideContainer}>
           <View style={styles.qrGuideBox} />
@@ -789,27 +750,6 @@ const styles = StyleSheet.create({
   },
   torchButtonText: {
     fontSize: 20,
-  },
-  debugPreviewContainer: {
-    position: 'absolute',
-    bottom: 100,
-    right: 12,
-    width: 200,
-    height: 267,
-    borderRadius: 8,
-    overflow: 'hidden',
-    borderWidth: 2,
-    borderColor: '#00ff88',
-    backgroundColor: '#000',
-  },
-  debugPreviewImage: {
-    width: '100%',
-    height: '100%',
-  },
-  debugPreviewAbsolute: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
   },
   warpedContainer: {
     position: 'absolute',
