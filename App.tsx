@@ -48,7 +48,9 @@ export default function ExampleApp() {
   const [scanSession, setScanSession] = useState(0);
   const warpedTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   const isCapturedRef = React.useRef(false);
-  
+  const pendingWarpedRef = React.useRef<string | null>(null);
+  const pendingBubblesRef = React.useRef<number[] | null>(null);
+
   // Ref para manter a persistência dos pontos sem causar re-render infinito
   const anchorsTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   const lastDebugUpdateRef = React.useRef<number>(0);
@@ -98,62 +100,8 @@ export default function ExampleApp() {
     }
 
     if (data.warpedImageBase64 && !isCapturedRef.current) {
-      isCapturedRef.current = true;
-      setIsCaptured(true);
-      if (warpedTimeoutRef.current) clearTimeout(warpedTimeoutRef.current);
-      setWarpedImage(`data:image/jpeg;base64,${data.warpedImageBase64}`);
-      
-      Worklets.createRunOnJS(() => {
-        setScanMode('verify');
-      })();
-
-      if (data.bubbles && data.bubbles.length >= 3 && qrData) {
-        const ALTS = ['A', 'B', 'C', 'D', 'E'];
-        const byQ: { [q: number]: { alt: number; intensity: number }[] } = {};
-        for (let i = 0; i < data.bubbles.length; i += 3) {
-          const q = Math.round(data.bubbles[i]);
-          const alt = Math.round(data.bubbles[i + 1]);
-          const intensity = data.bubbles[i + 2];
-          if (!byQ[q]) byQ[q] = [];
-          byQ[q].push({ alt, intensity });
-        }
-
-        const parsed: { [q: number]: { student: string | null; correct: string; isRight: boolean; value: number } } = {};
-        let currentCorrectCount = 0;
-        let currentTotalScore = 0;
-        let currentMaxScore = 0;
-        const groundTruth = qrData.gabaritoReal;
-        const valores = qrData.valoresQuestoes;
-
-        for (let q = 1; q <= qrData.qtdQuestoes; q++) {
-          const correct = groundTruth[q - 1] || '?';
-          const value = valores[q - 1] || 0;
-          currentMaxScore += value;
-
-          let student: string | null = null;
-          
-          if (byQ[q]) {
-            const darkest = byQ[q].reduce((a, b) => a.intensity < b.intensity ? a : b);
-            // Relaxado de 0.43 para 0.60 para alinhar com o motor C++ (160/255)
-            if (darkest.intensity < 0.60) {
-              student = ALTS[darkest.alt];
-            }
-          }
-
-          const isRight = student === correct;
-          if (isRight) {
-            currentCorrectCount++;
-            currentTotalScore += value;
-          }
-
-          parsed[q] = { student, correct, isRight, value };
-        }
-
-        setAnswers(parsed);
-        setCorrectCount(currentCorrectCount);
-        setTotalScore(currentTotalScore);
-        setMaxScore(currentMaxScore);
-      }
+      pendingWarpedRef.current = data.warpedImageBase64;
+      if (data.bubbles) pendingBubblesRef.current = [...data.bubbles];
     }
     
     if (data.anchors && data.anchors.length >= 8) {
@@ -193,6 +141,64 @@ export default function ExampleApp() {
       }, 800);
     }
   });
+
+  const triggerCapture = () => {
+    if (!pendingWarpedRef.current || isCapturedRef.current) return;
+
+    const warpedB64 = pendingWarpedRef.current;
+    const bubblesData = pendingBubblesRef.current;
+
+    isCapturedRef.current = true;
+    setIsCaptured(true);
+    if (warpedTimeoutRef.current) clearTimeout(warpedTimeoutRef.current);
+    setWarpedImage(`data:image/jpeg;base64,${warpedB64}`);
+    setScanMode('verify');
+
+    if (bubblesData && bubblesData.length >= 3 && qrData) {
+      const ALTS = ['A', 'B', 'C', 'D', 'E'];
+      const byQ: { [q: number]: { alt: number; intensity: number }[] } = {};
+      for (let i = 0; i < bubblesData.length; i += 3) {
+        const q = Math.round(bubblesData[i]);
+        const alt = Math.round(bubblesData[i + 1]);
+        const intensity = bubblesData[i + 2];
+        if (!byQ[q]) byQ[q] = [];
+        byQ[q].push({ alt, intensity });
+      }
+
+      const parsed: { [q: number]: { student: string | null; correct: string; isRight: boolean; value: number } } = {};
+      let currentCorrectCount = 0;
+      let currentTotalScore = 0;
+      let currentMaxScore = 0;
+      const groundTruth = qrData.gabaritoReal;
+      const valores = qrData.valoresQuestoes;
+
+      for (let q = 1; q <= qrData.qtdQuestoes; q++) {
+        const correct = groundTruth[q - 1] || '?';
+        const value = valores[q - 1] || 0;
+        currentMaxScore += value;
+
+        let student: string | null = null;
+        if (byQ[q]) {
+          const darkest = byQ[q].reduce((a, b) => a.intensity < b.intensity ? a : b);
+          if (darkest.intensity < 0.60) {
+            student = ALTS[darkest.alt];
+          }
+        }
+
+        const isRight = student === correct;
+        if (isRight) {
+          currentCorrectCount++;
+          currentTotalScore += value;
+        }
+        parsed[q] = { student, correct, isRight, value };
+      }
+
+      setAnswers(parsed);
+      setCorrectCount(currentCorrectCount);
+      setTotalScore(currentTotalScore);
+      setMaxScore(currentMaxScore);
+    }
+  };
 
   useEffect(() => {
     (async () => {
@@ -320,6 +326,9 @@ export default function ExampleApp() {
             style={[styles.verifyButton, styles.buttonRepeat]} 
             onPress={() => {
               isCapturedRef.current = false;
+              pendingWarpedRef.current = null;
+              pendingBubblesRef.current = null;
+              setStabilityProgress(0);
               setIsCaptured(false);
               setWarpedImage(null);
               setLiveAnchors([]);
@@ -397,6 +406,9 @@ export default function ExampleApp() {
           style={styles.doneButton}
           onPress={() => {
             isCapturedRef.current = false;
+            pendingWarpedRef.current = null;
+            pendingBubblesRef.current = null;
+            setStabilityProgress(0);
             setIsCaptured(false);
             setWarpedImage(null);
             setResults(null);
@@ -488,6 +500,9 @@ export default function ExampleApp() {
             style={styles.repeatButton}
             onPress={() => {
               isCapturedRef.current = false;
+              pendingWarpedRef.current = null;
+              pendingBubblesRef.current = null;
+              setStabilityProgress(0);
               setIsCaptured(false);
               setWarpedImage(null);
               setLiveAnchors([]);
@@ -507,24 +522,25 @@ export default function ExampleApp() {
       {/* Guias e instruções apenas durante a captura */}
       {!isCaptured && scanMode === 'grade' && (
         <>
-          {topMarkersFound && (
-            <View style={styles.successBadge}>
-              <Text style={styles.successBadgeText}>✓ Marcadores Alinhados!</Text>
-            </View>
-          )}
-          {liveAnchors.length > 0 && stabilityProgress < 1 && (
-            <View style={styles.stabilityContainer}>
-              {stabilityProgress === 0 ? (
-                <Text style={styles.stabilityText}>APROXIME A CÂMERA</Text>
-              ) : (
-                <>
-                  <Text style={styles.stabilityText}>SEGURE FIRME...</Text>
-                  <View style={styles.stabilityBar}>
-                    <View style={[styles.stabilityFill, { width: `${stabilityProgress * 100}%` as any }]} />
-                  </View>
-                </>
-              )}
-            </View>
+          {stabilityProgress >= 1 ? (
+            <TouchableOpacity style={styles.captureButton} onPress={triggerCapture}>
+              <Text style={styles.captureButtonText}>Capturar</Text>
+            </TouchableOpacity>
+          ) : (
+            liveAnchors.length > 0 && (
+              <View style={styles.stabilityContainer}>
+                {stabilityProgress === 0 ? (
+                  <Text style={styles.stabilityText}>ENCAIXE OS 4 MARCADORES</Text>
+                ) : (
+                  <>
+                    <Text style={styles.stabilityText}>SEGURE FIRME...</Text>
+                    <View style={styles.stabilityBar}>
+                      <View style={[styles.stabilityFill, { width: `${stabilityProgress * 100}%` as any }]} />
+                    </View>
+                  </>
+                )}
+              </View>
+            )
           )}
         </>
       )}
@@ -546,6 +562,9 @@ export default function ExampleApp() {
         style={styles.closeButton}
         onPress={() => {
           isCapturedRef.current = false;
+          pendingWarpedRef.current = null;
+          pendingBubblesRef.current = null;
+          setStabilityProgress(0);
           setIsCaptured(false);
           setWarpedImage(null);
           setResults(null);
@@ -788,6 +807,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     width: '100%',
     gap: 8,
+  },
+  captureButton: {
+    position: 'absolute',
+    bottom: 110,
+    alignSelf: 'center',
+    backgroundColor: '#FF6B00',
+    paddingHorizontal: 52,
+    paddingVertical: 18,
+    borderRadius: 50,
+    zIndex: 30,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 8,
+  },
+  captureButtonText: {
+    color: 'white',
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: 1,
   },
   warpedImage: {
     flex: 1,

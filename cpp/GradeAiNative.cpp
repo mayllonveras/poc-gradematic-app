@@ -153,8 +153,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             bool cornersDistinct = (topWidth > minExpectedWidth && leftHeight > minExpectedHeight &&
                                     bottomWidth > minExpectedWidth && rightHeight > minExpectedHeight);
 
-            double sheetWidth = std::max(topWidth, bottomWidth);
-            if (cornersDistinct && sheetWidth > (small.cols * 0.50)) {
+            if (cornersDistinct) {
                 stabilityCount++;
                 missedFrames = 0; // Reset ao encontrar
                 isGabaritoFound = stabilityCount >= STABILITY_THRESHOLD;
@@ -270,7 +269,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double colGapFrac  = 0.20;
 
                         // Espaçamento horizontal entre centros das bolhas (por coluna)
-                        double hSpreadFrac[2] = { 1.15, 1.08 }; // col 0 mais espaçado
+                        double hSpreadFrac[2] = { 1.10, 1.08 }; // col 0 mais espaçado
 
                         // Tamanho dos círculos em relação à célula (0.0–1.0)
                         double circleHFrac = 1.0;
@@ -285,7 +284,7 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double col1VOffsetFrac = 0.025;
 
                         // Compressão vertical por coluna (diminuir → linhas mais próximas)
-                        double vertScale[2] = { 0.78, 0.85 };
+                        double vertScale[2] = { 0.80, 0.80 };
                         // ─────────────────────────────────────────────────────
 
                         int gx0 = (int)(warpedUpright.cols * marginLeft);
