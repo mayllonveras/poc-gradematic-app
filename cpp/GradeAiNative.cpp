@@ -45,97 +45,128 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
         cv::findContours(thresh, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
 
         cv::Mat debugMat = cv::Mat::zeros(thresh.size(), CV_8UC3);
-        
+
         std::vector<cv::Point> candidates;
         std::vector<std::vector<cv::Point>> candidateApprox;
+        std::vector<std::vector<cv::Point>> acceptedContourShapes;
+        std::vector<std::vector<cv::Point>> rejectedContourShapes;
         double minArea = (small.cols * small.rows) * 0.0001;
 
         for (const auto& contour : contours) {
             double area = cv::contourArea(contour);
-            if (area < minArea) continue;
+            if (area < minArea) continue; // ruído — ignora completamente
 
             double peri = cv::arcLength(contour, true);
-            if (peri <= 0) continue;
+            if (peri <= 0) { rejectedContourShapes.push_back(contour); continue; }
 
-            // Circularity: ~1.0 for circles, ~0.785 for perfect squares
             double circularity = 4.0 * M_PI * area / (peri * peri);
 
             std::vector<cv::Point> approx;
             cv::approxPolyDP(contour, approx, 0.03 * peri, true);
 
-            // Only accept quadrilaterals (4 vertices) with low circularity = squares/rectangles (corner markers)
-            // Circles (bubbles) have circularity > 0.85 and approx.size() > 4
-            if (approx.size() == 4 && circularity < 0.85) {
-                cv::Rect bRect = cv::boundingRect(approx);
-                double aspectRatio = (double)bRect.width / bRect.height;
+            if (!(approx.size() == 4 && circularity < 0.85)) {
+                rejectedContourShapes.push_back(contour);
+                continue;
+            }
 
-                // Tighter aspect ratio: corner markers are roughly square
-                if (aspectRatio > 0.6 && aspectRatio < 1.67) {
-                    double boundingArea = (double)bRect.width * bRect.height;
-                    if (area / boundingArea > 0.5) {
-                        // Rejeita quadrados vazados: no thresh (BINARY_INV) pixels escuros viram 255.
-                        // Quadrado preenchido → média alta (~200+). Quadrado só com borda → média baixa (<80).
-                        cv::Mat fillMask = cv::Mat::zeros(thresh.size(), CV_8UC1);
-                        std::vector<std::vector<cv::Point>> maskContours = {contour};
-                        cv::drawContours(fillMask, maskContours, -1, cv::Scalar(255), -1);
-                        double fillMean = cv::mean(thresh, fillMask)[0];
-                        if (fillMean < 100.0) continue;
+            cv::Rect bRect = cv::boundingRect(approx);
+            double aspectRatio = (double)bRect.width / bRect.height;
 
-                        cv::Moments m = cv::moments(approx);
-                        if (m.m00 > 0) {
-                            cv::Point center(m.m10/m.m00, m.m01/m.m00);
-                            candidates.push_back(center);
-                            candidateApprox.push_back(approx);
+            if (!(aspectRatio > 0.6 && aspectRatio < 1.67)) {
+                rejectedContourShapes.push_back(contour);
+                continue;
+            }
 
-                            std::vector<std::vector<cv::Point>> drawCand = {approx};
-                            cv::drawContours(debugMat, drawCand, -1, cv::Scalar(0, 200, 0), 2);
-                            cv::circle(debugMat, center, 3, cv::Scalar(0, 255, 0), -1);
-                        }
-                    }
-                }
+            double boundingArea = (double)bRect.width * bRect.height;
+            if (!(area / boundingArea > 0.5)) {
+                rejectedContourShapes.push_back(contour);
+                continue;
+            }
+
+            cv::Mat fillMask = cv::Mat::zeros(thresh.size(), CV_8UC1);
+            std::vector<std::vector<cv::Point>> maskContours = {contour};
+            cv::drawContours(fillMask, maskContours, -1, cv::Scalar(255), -1);
+            double fillMean = cv::mean(thresh, fillMask)[0];
+            if (fillMean < 185.0) {
+                rejectedContourShapes.push_back(contour);
+                continue;
+            }
+
+            cv::Moments m = cv::moments(approx);
+            if (m.m00 > 0) {
+                cv::Point center(m.m10/m.m00, m.m01/m.m00);
+                candidates.push_back(center);
+                candidateApprox.push_back(approx);
+                acceptedContourShapes.push_back(contour);
+
+                std::vector<std::vector<cv::Point>> drawCand = {approx};
+                cv::drawContours(debugMat, drawCand, -1, cv::Scalar(0, 200, 0), 2);
+                cv::circle(debugMat, center, 3, cv::Scalar(0, 255, 0), -1);
             }
         }
 
         std::vector<double> finalAnchors;
         std::vector<double> bubbleData;
         std::vector<uchar> warpedBuf;
+        std::vector<uchar> previewBuf;
+        std::vector<uchar> rawPreviewBuf;
         bool isGabaritoFound = false;
         static int stabilityCount = 0;
         static int missedFrames = 0;
         static int lastScanSession = -1;
         static long long lastWarpTimeGlobal = 0;
+        static long long lastPreviewTime = 0;
+        static long long lastRawPreviewTime = 0;
         static cv::Point2f smoothTL(0,0), smoothTR(0,0), smoothBR(0,0), smoothBL(0,0);
         static bool hasSmooth = false;
-        static const int STABILITY_THRESHOLD = 20;
+        static const int STABILITY_THRESHOLD = 15;
 
         if ((int)scanSession != lastScanSession) {
             stabilityCount = 0;
             missedFrames = 0;
             lastWarpTimeGlobal = 0;
+            lastPreviewTime = 0;
+            lastRawPreviewTime = 0;
             lastScanSession = (int)scanSession;
             hasSmooth = false;
         }
 
+        // Preview de candidatos: rejeitados em vermelho, aceitos em verde
+        if (now_ms - lastRawPreviewTime > 500) {
+            cv::Mat contoursPreview;
+            cv::cvtColor(small, contoursPreview, cv::COLOR_GRAY2BGR);
+            cv::drawContours(contoursPreview, rejectedContourShapes, -1, cv::Scalar(0, 0, 255), 1);
+            cv::drawContours(contoursPreview, acceptedContourShapes, -1, cv::Scalar(0, 255, 0), 2);
+            cv::Mat rawSmall, rawRotated;
+            float rScale = 150.0f / contoursPreview.cols;
+            cv::resize(contoursPreview, rawSmall, cv::Size(), rScale, rScale, cv::INTER_LINEAR);
+            cv::rotate(rawSmall, rawRotated, cv::ROTATE_90_CLOCKWISE);
+            cv::imencode(".jpg", rawRotated, rawPreviewBuf, {cv::IMWRITE_JPEG_QUALITY, 70});
+            lastRawPreviewTime = now_ms;
+        }
+
         if (candidates.size() >= 4) {
-            // Cada marcador só pode ser atribuído ao canto se estiver no quadrante correto.
-            // Isso impede que formas detectadas no centro da imagem "roubem" a atribuição
-            // do canto inferior direito (ou qualquer outro canto).
-            int halfW = small.cols / 2, halfH = small.rows / 2;
-            int idxTL = -1, idxTR = -1, idxBR = -1, idxBL = -1;
-            double dTL = 1e9, dTR = 1e9, dBR = 1e9, dBL = 1e9;
+            // Atribui cada candidato ao canto mais próximo e garante que os 4 índices são distintos.
+            // A verificação cornersDistinct abaixo já rejeita casos em que dois candidatos
+            // são atribuídos ao mesmo canto (distâncias laterais/verticais ficam pequenas).
             cv::Point cornerTL(0,0), cornerTR(small.cols,0);
             cv::Point cornerBR(small.cols,small.rows), cornerBL(0,small.rows);
+            int idxTL = -1, idxTR = -1, idxBR = -1, idxBL = -1;
+            double dTL = 1e9, dTR = 1e9, dBR = 1e9, dBL = 1e9;
 
             for (int i = 0; i < (int)candidates.size(); i++) {
                 const auto& p = candidates[i];
                 double dist;
-                if (p.x < halfW && p.y < halfH) { dist = cv::norm(p - cornerTL); if (dist < dTL) { dTL = dist; idxTL = i; } }
-                if (p.x > halfW && p.y < halfH) { dist = cv::norm(p - cornerTR); if (dist < dTR) { dTR = dist; idxTR = i; } }
-                if (p.x > halfW && p.y > halfH) { dist = cv::norm(p - cornerBR); if (dist < dBR) { dBR = dist; idxBR = i; } }
-                if (p.x < halfW && p.y > halfH) { dist = cv::norm(p - cornerBL); if (dist < dBL) { dBL = dist; idxBL = i; } }
+                dist = cv::norm(p - cornerTL); if (dist < dTL) { dTL = dist; idxTL = i; }
+                dist = cv::norm(p - cornerTR); if (dist < dTR) { dTR = dist; idxTR = i; }
+                dist = cv::norm(p - cornerBR); if (dist < dBR) { dBR = dist; idxBR = i; }
+                dist = cv::norm(p - cornerBL); if (dist < dBL) { dBL = dist; idxBL = i; }
             }
 
-            if (idxTL >= 0 && idxTR >= 0 && idxBR >= 0 && idxBL >= 0) {
+            // Rejeita se dois cantos mapearam para o mesmo candidato
+            bool allDistinct = (idxTL != idxTR && idxTL != idxBR && idxTL != idxBL &&
+                                 idxTR != idxBR && idxTR != idxBL && idxBR != idxBL);
+            if (allDistinct) {
             // Centroides para validação de distância e display
             cv::Point centTL = candidates[idxTL];
             cv::Point centTR = candidates[idxTR];
@@ -180,7 +211,34 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                 finalAnchors.push_back((double)smoothBR.x / scale); finalAnchors.push_back((double)smoothBR.y / scale);
                 finalAnchors.push_back((double)smoothBL.x / scale); finalAnchors.push_back((double)smoothBL.y / scale);
 
-                // Perspectiva: só gera após estabilização
+                // Preview ao vivo: gera warp simples a cada 800ms para depuração,
+                // independente de estabilidade completa.
+                if (now_ms - lastPreviewTime > 800) {
+                    double pw1 = cv::norm(cv::Point2f(centBR.x, centBR.y) - cv::Point2f(centBL.x, centBL.y));
+                    double pw2 = cv::norm(cv::Point2f(centTR.x, centTR.y) - cv::Point2f(centTL.x, centTL.y));
+                    double ph1 = cv::norm(cv::Point2f(centTR.x, centTR.y) - cv::Point2f(centBR.x, centBR.y));
+                    double ph2 = cv::norm(cv::Point2f(centTL.x, centTL.y) - cv::Point2f(centBL.x, centBL.y));
+                    int pW = (int)std::min(std::max(pw1, pw2), 300.0);
+                    int pH = (int)std::min(std::max(ph1, ph2), 400.0);
+                    if (pW > 20 && pH > 20) {
+                        std::vector<cv::Point2f> pSrc = {
+                            cv::Point2f(centTL.x, centTL.y), cv::Point2f(centTR.x, centTR.y),
+                            cv::Point2f(centBR.x, centBR.y), cv::Point2f(centBL.x, centBL.y)
+                        };
+                        std::vector<cv::Point2f> pDst = {
+                            cv::Point2f(0, 0), cv::Point2f(pW-1, 0),
+                            cv::Point2f(pW-1, pH-1), cv::Point2f(0, pH-1)
+                        };
+                        cv::Mat pM = cv::getPerspectiveTransform(pSrc, pDst);
+                        cv::Mat pWarped, pUpright;
+                        cv::warpPerspective(small, pWarped, pM, cv::Size(pW, pH));
+                        cv::rotate(pWarped, pUpright, cv::ROTATE_90_CLOCKWISE);
+                        cv::imencode(".jpg", pUpright, previewBuf, {cv::IMWRITE_JPEG_QUALITY, 70});
+                        lastPreviewTime = now_ms;
+                    }
+                }
+
+                // Perspectiva final: só gera após estabilização
                 if (isGabaritoFound && now_ms - lastWarpTimeGlobal > 300) {
                     // Canto interno = vértice do marcador mais próximo do centro da imagem.
                     // Usar o canto interno elimina o offset sistemático entre o centroide
@@ -244,14 +302,14 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                         double colGapFrac   = 0.20; // aumentar → mais espaço entre colunas
 
                         // Compressão vertical (0.0–1.0): diminuir → linhas mais próximas
-                        double vertScale    = 0.75; // ex: 0.75 = usa 75% da altura disponível
+                        double vertScale    = 0.92; // ex: 0.75 = usa 75% da altura disponível
 
                         // Espaçamento entre centros das bolhas dentro da coluna
                         double hSpreadFrac  = 1.08; // aumentar → bolhas mais distantes horizontalmente (ex: 1.15)
 
                         // Tamanho dos círculos em relação à célula (0.0–1.0)
-                        double circleHFrac  = 0.85; // fração da largura da célula  (diminuir → mais espaço horizontal)
-                        double circleVFrac  = 0.85; // fração da altura da célula   (diminuir → círculos menores)
+                        double circleHFrac  = 1.0; // fração da largura da célula  (diminuir → mais espaço horizontal)
+                        double circleVFrac  = 1.0; // fração da altura da célula   (diminuir → círculos menores)
                         // ─────────────────────────────────────────────────────
 
                         int gx0 = (int)(warpedUpright.cols * marginLeft);
@@ -331,13 +389,16 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
                     }
                 }
             }
-            } // idxTL/TR/BR/BL válidos (todos no quadrante correto)
+            } // allDistinct
         }
 
         if (finalAnchors.empty()) {
-            // Lógica de "Congelamento": Só começa a cair após 3 frames seguidos de perda
+            // Só começa a perder progresso após 12 frames consecutivos sem detecção,
+            // e mesmo assim perde apenas 1 ponto a cada 4 frames ruins adicionais.
+            // Isso evita que pequenas oscilações de detecção (auto-foco, luz) desfaçam
+            // o progresso acumulado.
             missedFrames++;
-            if (missedFrames > 3) {
+            if (missedFrames > 12 && (missedFrames % 4 == 0)) {
                 stabilityCount = std::max(0, stabilityCount - 1);
             }
             for (const auto& p : candidates) {
@@ -369,6 +430,30 @@ Java_com_gradeaiapp_GradeAiFrameProcessorPlugin_nativeScanGrade(
             jmethodID encodeToString = env->GetStaticMethodID(base64Class, "encodeToString", "([BI)Ljava/lang/String;");
             jstring base64String = (jstring)env->CallStaticObjectMethod(base64Class, encodeToString, byteArray, 2);
             env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("warpedImageBase64"), base64String);
+            env->DeleteLocalRef(byteArray);
+            env->DeleteLocalRef(base64Class);
+            env->DeleteLocalRef(base64String);
+        }
+
+        if (!previewBuf.empty()) {
+            jbyteArray byteArray = env->NewByteArray(previewBuf.size());
+            env->SetByteArrayRegion(byteArray, 0, previewBuf.size(), (jbyte*)previewBuf.data());
+            jclass base64Class = env->FindClass("android/util/Base64");
+            jmethodID encodeToString = env->GetStaticMethodID(base64Class, "encodeToString", "([BI)Ljava/lang/String;");
+            jstring base64String = (jstring)env->CallStaticObjectMethod(base64Class, encodeToString, byteArray, 2);
+            env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("previewImageBase64"), base64String);
+            env->DeleteLocalRef(byteArray);
+            env->DeleteLocalRef(base64Class);
+            env->DeleteLocalRef(base64String);
+        }
+
+        if (!rawPreviewBuf.empty()) {
+            jbyteArray byteArray = env->NewByteArray(rawPreviewBuf.size());
+            env->SetByteArrayRegion(byteArray, 0, rawPreviewBuf.size(), (jbyte*)rawPreviewBuf.data());
+            jclass base64Class = env->FindClass("android/util/Base64");
+            jmethodID encodeToString = env->GetStaticMethodID(base64Class, "encodeToString", "([BI)Ljava/lang/String;");
+            jstring base64String = (jstring)env->CallStaticObjectMethod(base64Class, encodeToString, byteArray, 2);
+            env->CallObjectMethod(resultRoot, hashMapPut, env->NewStringUTF("rawPreviewBase64"), base64String);
             env->DeleteLocalRef(byteArray);
             env->DeleteLocalRef(base64Class);
             env->DeleteLocalRef(base64String);
