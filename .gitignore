@@ -21,24 +21,32 @@ DerivedData
 *.ipa
 *.xcuserstate
 **/.xcode.env.local
+ios/build/
 
 # Android/IntelliJ
 #
-build/
 .idea
 .gradle
+android/.gradle/
 local.properties
 *.iml
 *.hprof
 .cxx/
 *.keystore
 !debug.keystore
+android/app/debug.apk
 
 # node.js
 #
 node_modules/
 npm-debug.log
 yarn-error.log
+*.log
+
+# Environment variables
+.env
+.env.local
+.env.*.local
 
 # fastlane
 #
@@ -68,6 +76,9 @@ vendor/opencv-ios/
 
 # testing
 /coverage
+
+# Expo
+.expo/
 
 # Yarn
 .yarn/*
